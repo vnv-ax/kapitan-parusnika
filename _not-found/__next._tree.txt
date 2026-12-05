@@ -1,4 +1,4 @@
 :HL["/kapitan-parusnika/_next/static/chunks/33_-7dmv60-m4.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"/_not-found","h":96,"c":"$Q2"}]]
-0:{"b":"xesSXNYQP8M03QaET_AAn","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"ZcQVJlXEyXQHG7YoBFO9P","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
