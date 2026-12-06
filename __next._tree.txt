@@ -1,9 +1,9 @@
-:HL["/_next/static/chunks/0l1395_uy8pdw.css","style"]
-:HL["/_next/static/media/0a1b5d365dd3c5aa-s.p.1sxl46gnjqnfy.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/_next/static/media/185f053c592be281-s.p.2qjvoow5u1cvi.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/_next/static/media/42b34334b62e1e5a-s.p.3rqg0w444aekk.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/_next/static/media/604f3468f3aca351-s.p.0zb6_9j98fvm-.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/_next/static/media/c0c07288b7cd4cba-s.p.02-h3o5cqnryq.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/_next/static/media/fedb2de3d7241a62-s.p.0g2162x3jbg9n.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/kapitan-parusnika/_next/static/chunks/0l1395_uy8pdw.css","style"]
+:HL["/kapitan-parusnika/_next/static/media/0a1b5d365dd3c5aa-s.p.1sxl46gnjqnfy.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/kapitan-parusnika/_next/static/media/185f053c592be281-s.p.2qjvoow5u1cvi.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/kapitan-parusnika/_next/static/media/42b34334b62e1e5a-s.p.3rqg0w444aekk.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/kapitan-parusnika/_next/static/media/604f3468f3aca351-s.p.0zb6_9j98fvm-.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/kapitan-parusnika/_next/static/media/c0c07288b7cd4cba-s.p.02-h3o5cqnryq.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/kapitan-parusnika/_next/static/media/fedb2de3d7241a62-s.p.0g2162x3jbg9n.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
 1:[["children",{"s":"__PAGE__","h":160}]]
-0:{"b":"122Gnps3iAB7Ng-GUU7fa","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"f-vVuJ7B1ICeYIAcmQtpo","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
