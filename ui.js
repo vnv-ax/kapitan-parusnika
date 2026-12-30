@@ -144,6 +144,12 @@ function health() {
 const input = $('order'), sug = $('sug');
 const fold = s => s.toLowerCase().replace(/ё/g, 'е').replace(/[!?.«»()]/g, '');
 let items = [], sel = 0, history = [], hi = 0;
+const noKeyboard = mobile;
+if (noKeyboard) {
+  input.readOnly = true;
+  input.setAttribute('inputmode', 'none');
+  input.tabIndex = -1;
+}
 function suggest() {
   const raw = input.value, q = fold(raw).trim(), A = addressees();
   items = [];
@@ -154,10 +160,11 @@ function suggest() {
   const match = (c, words) => words.every(w => fold(c.t + ' ' + (c.k || '')).includes(w));
   if (who) {
     const words = fold(raw.slice(comma + 1)).split(/\s+/).filter(Boolean);
-    items = who.cmds.filter(c => match(c, words)).map(c => ({ label: c.t, run: () => fire(who, c) }));
+    const back = { label: '← Ко всем', sub: 'назад', back: true, run: () => { input.value = ''; suggest(); sug.hidden = false; if (!mobile) input.focus(); } };
+    items = [back, ...who.cmds.filter(c => match(c, words)).map(c => ({ label: c.t, run: () => fire(who, c) }))];
   } else {
     const heads = A.filter(a => !q || fold(a.title).split(' ').some(w => w.startsWith(q)) || fold(a.title).startsWith(q) || (a.name && fold(a.name).startsWith(q)));
-    items = heads.map(a => ({ label: a.title, sub: a.vacant ? 'должность пуста' : a.name, head: true, run: () => { input.value = a.title + ', '; input.focus(); suggest(); } }));
+    items = heads.map(a => ({ label: a.title, sub: a.vacant ? 'должность пуста' : a.name, head: true, run: () => { input.value = a.title + ', '; if (mobile) { input.blur(); suggest(); sug.hidden = false; } else { input.focus(); suggest(); } } }));
     if (q) {
       const words = q.split(/\s+/);
       for (const a of A) for (const c of a.cmds) if (match(c, words)) items.push({ label: c.t, sub: a.title, run: () => fire(a, c) });
@@ -186,9 +193,16 @@ function fire(a, c) {
   if (a.vacant) G.report(G.by('michman'), `Должность «${a.title}» пуста, исполняем кем есть.`);
   c.f();
 }
-input.addEventListener('focus', suggest);
+input.addEventListener('focus', () => { if (noKeyboard) { input.blur(); return; } suggest(); });
 input.addEventListener('input', suggest);
 input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) sug.hidden = true; }, 150));
+if (noKeyboard) {
+  input.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (sug.hidden) { suggest(); sug.hidden = !items.length; draw(); }
+    else { input.value = ''; sug.hidden = true; }
+  });
+}
 input.addEventListener('keydown', e => {
   e.stopPropagation();
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -197,7 +211,7 @@ input.addEventListener('keydown', e => {
     sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % (items.length || 1); draw(); sug.children[sel]?.scrollIntoView({ block: 'nearest' });
   } else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!sug.hidden) items[sel]?.run(); }
   else if (e.key === 'Tab' && items.length) { e.preventDefault(); items[sel].run(); }
-  else if (e.key === 'Escape') { input.value = ''; input.blur(); }
+  else if (e.key === 'Escape') { input.value = ''; input.blur(); sug.hidden = true; }
 });
 addEventListener('keydown', e => {
   if (!running) return;
@@ -207,7 +221,7 @@ addEventListener('keydown', e => {
   else if (e.key === '+' || e.key === '=') speedStep(1);
   else if (e.key === '0') speed(1);
   else if (e.key === 'Escape') close();
-  else if (e.key === 'Enter' && document.activeElement === document.body) { e.preventDefault(); close(); input.focus(); }
+  else if (e.key === 'Enter' && document.activeElement === document.body) { e.preventDefault(); close(); if (!noKeyboard) input.focus(); else { suggest(); sug.hidden = !items.length; draw(); } }
   else return;
   e.preventDefault(); timeInd();
 });
