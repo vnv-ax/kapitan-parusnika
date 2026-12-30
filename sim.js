@@ -1,6 +1,6 @@
 // Море, ветер, ход судна, штурман и приказы на палубе. Без графики: модуль гоняется в Node.
 import { PORTS, ROUTE, LANDMARKS, SHOALS, depth, shore, buildGrid, P } from './world.js';
-import { ROLES, makeCrew, fullName, rnd, irnd, pick, clamp, record } from './people.js';
+import { ROLES, makeCrew, CREW_MAX, fullName, rnd, irnd, pick, clamp, record } from './people.js';
 import * as C from './crew.js';
 
 export const D2R = Math.PI / 180;
@@ -47,7 +47,7 @@ export function newGame(crew) {
     pos: { x: port.x, z: port.z }, err: 0, marks: [], traffic: null, lastHour: Math.floor(t0 / 3600), lastNeed: t0, over: null
   };
   for (const p of S.crew) if (!p.record?.length) record(p, t0, 'Зачислен на кутер «Ластка».');
-  S.complement = S.crew.length; // штат, до которого можно пополняться
+  S.complement = CREW_MAX; // штат, до которого можно пополняться (не зависит от стартового размера команды)
   warmRoute();
   initTraffic();
   return S;
@@ -57,7 +57,7 @@ export function loadGame(data) {
   // миграция старых сейвов: не давать игровым часам «догонять» прошлое одним прыжком
   if (!S.lastNeed || S.lastNeed < S.t - 3600) S.lastNeed = S.t;
   if (!S.lastHour) S.lastHour = Math.floor(S.t / 3600);
-  S.complement ||= Math.max(26, S.crew.length + (S.losses?.length || 0));
+  S.complement = Math.max(S.complement || 0, CREW_MAX);
   warmRoute();
   S.nurses ||= {}; S.flags ||= {}; S.flags.relKnown ||= {}; S.flags.leaves ||= {};
   for (const p of S.crew) {

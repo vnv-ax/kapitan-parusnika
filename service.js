@@ -263,7 +263,8 @@ export function deliver() {
 // ---------- люди в гавани ----------
 export function makeRecruits() {
   const roles = ['sailor', 'sailor', 'sailor', 'cadet', pick(['michman', 'navigator']), pick(['bosun', 'mate', 'helm', 'carpenter', 'sailmaker', 'cook'])];
-  S().recruits = roles.map(r => makePerson(r, repSum() > 65 ? 1 : 0));
+  const used = new Set(S().crew.map(p => p.last));
+  S().recruits = roles.map(r => makePerson(r, repSum() > 65 ? 1 : 0, used));
 }
 export function hire(i) {
   const s = S();
