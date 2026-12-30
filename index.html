@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Капитан кутера «Ластка»</title>
+<meta name="claude:search" content="Морская игра о службе капитана лёгкого постбота «Ластка» — кутера, взятого у шведов (Snapp Opp), — в 1765 году: переход Кронштадт — Нарва в настоящем масштабе с ускорением времени. Приказы команде строкой, вахты, припасы по Морскому уставу, трудные решения, шканечный журнал и разбирательства; ветер и мели без боёв.">
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=PT+Serif:ital,wght@0,400;0,700;1,400&display=swap">
+</head>
+<body>
+<canvas id="sea" aria-label="Море и кутер «Ластка»"></canvas>
+<div id="timeInd" hidden></div>
+<div id="bar" hidden>
+  <div id="talk" aria-live="polite"></div>
+  <div id="sug" role="listbox" hidden></div>
+  <div id="line"><input id="order" autocomplete="off" enterkeyhint="send" aria-label="Приказ"></div>
+</div>
+<div id="book" hidden><nav id="tabs"></nav><main id="page"></main></div>
+<div id="card" hidden></div>
+<div id="intro" hidden><section>
+  <p class="kicker">Балтийский флот · май 1765</p>
+  <h1>Капитан кутера «Ластка»</h1>
+  <p>Капитан лёгкого постбота. Управляйте экипажем и кораблём на маршруте Котлин - Нарва.</p>
+  <p class="do"><button id="cont" type="button">Продолжить плавание</button><button id="go" type="button">Принять командование</button></p>
+  <details><summary>Команда</summary>
+    <p id="crewsize"><label for="csize">Размер команды: <output id="csizeVal">24 человека</output></label>
+    <input id="csize" type="range" min="24" max="37" step="1" value="24" aria-label="Размер команды, от 24 до 37 человек"></p>
+    <p class="szhint">От 24 до 37: сверх них — матросы, третий квартирмейстер, второй боцманмат, гардемарины и юнга-вестовой. Кормить и водить придётся всех.</p>
+    <ul id="roster"></ul><button id="reroll" type="button">Набрать другую</button></details>
+</section></div>
+<div id="loading">Оснащаем «Ластку»…</div>
+<div id="fail" hidden></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="./ui.js"></script>
+</body>
+</html>
