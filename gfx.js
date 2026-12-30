@@ -3,12 +3,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { shore, BOUNDS, buildGrid, VILLAGES, LANDMARKS, P, PORTS } from './world.js';
 import { wrap, D2R, waveHeight, dateOf, sunEl } from './sim.js';
 import { createCrewGfx } from './sailors.js';
+import { createSea, SEA_GLSL } from './sea.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const PRESETS = {
-  low:  { px: 0.75, sky: [192, 96, 8, 4],  water: 110, trees: 1500, ripple: 0,   traffic: 900,  fps: 30, clouds: 0, aa: false },
-  mid:  { px: 1.0,  sky: [320, 160, 12, 5], water: 170, trees: 4500, ripple: 192, traffic: 2200, fps: 45, clouds: 1, aa: true },
-  high: { px: 1.6,  sky: [512, 256, 24, 8], water: 260, trees: 11000, ripple: 384, traffic: 5000, fps: 60, clouds: 1, aa: true }
+  low:  { px: 0.75, sky: [192, 96, 8, 4],  water: 110, oct: 2, trees: 1500, ripple: 0,   traffic: 900,  fps: 30, clouds: 0, aa: false },
+  mid:  { px: 1.0,  sky: [320, 160, 12, 5], water: 170, oct: 3, trees: 4500, ripple: 192, traffic: 2200, fps: 45, clouds: 1, aa: true },
+  high: { px: 1.6,  sky: [512, 256, 24, 8], water: 260, oct: 4, trees: 11000, ripple: 384, traffic: 5000, fps: 60, clouds: 1, aa: true }
 };
 
 export function createGfx(canvas, opt) {
@@ -150,28 +151,20 @@ export function createGfx(canvas, opt) {
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) data[j * w + i] = clamp(shore(BOUNDS.x0 + (i + 0.5) / w * (BOUNDS.x1 - BOUNDS.x0), BOUNDS.z0 + (j + 0.5) / h * (BOUNDS.z1 - BOUNDS.z0)) / 600, 0, 1) * 255;
     const t = new THREE.DataTexture(data, w, h, THREE.RedFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
   })();
-  const WAVES = [[0.00, 61, 0.42], [0.55, 37, 0.27], [-0.7, 23, 0.17], [1.1, 13, 0.09], [-1.4, 8, 0.05]];
-  const waveU = { value: WAVES.map(() => new THREE.Vector4()) }; // dir.x, dir.z, k, A
-  const waveP = { value: WAVES.map(() => 0) };
+  const sea = createSea();
+  const seaU = { B: { value: sea.B.map(() => new THREE.Vector4()) }, O: { value: sea.O.map(() => new THREE.Vector2()) }, T: { value: sea.T }, A: { value: sea.A }, C: { value: sea.C }, M: { value: sea.M } };
+  const camRel = { value: new THREE.Vector2() }, flow = { value: new THREE.Vector2() };
   let waveDir = null, waveAmp = 0.5;
-  // Начало отсчёта волн держится у судна. Иначе в десятках километров от нуля малейшая смена
-  // ветра сдвигает фазу на сотни радиан, и море начинает бешено мчаться.
-  const waveO = { value: new THREE.Vector2() }, flow = { value: new THREE.Vector2() };
   function updateWaves(S, dt) {
-    const ox = S.ship.x, oz = S.ship.z, mx = ox - waveO.value.x, mz = oz - waveO.value.y;
-    if (waveDir !== null && Math.hypot(mx, mz) < 2000) waveU.value.forEach((w, i) => waveP.value[i] = (waveP.value[i] - (w.x * mx + w.y * mz) * w.z) % (Math.PI * 2));
-    waveO.value.set(ox, oz);
     const target = S.wind.dir;
     waveDir = waveDir === null ? target : waveDir + wrap(target - waveDir) * Math.min(1, dt / 8);
     waveAmp += (waveHeight(S.wind.spd) - waveAmp) * Math.min(1, dt / 5);
-    WAVES.forEach(([da, len, amp], i) => {
-      const a = waveDir * D2R + da, k = 2 * Math.PI / (len * (0.7 + waveAmp * 0.45));
-      waveU.value[i].set(-Math.sin(a), Math.cos(a), k, amp * waveAmp);
-      waveP.value[i] = (waveP.value[i] + Math.sqrt(9.8 * k) * dt) % (Math.PI * 2);
-    });
-    flow.value.x += waveU.value[0].x * dt; flow.value.y += waveU.value[0].y * dt;
+    // высота и острота гребней растут с ветром
+    sea.update(S.ship.x, S.ship.z, waveDir * D2R, 0.18 + waveAmp * 0.6, clamp(3.2 + S.wind.spd * 0.12, 3.2, 5), 1 + Math.sqrt(S.wind.spd) * 0.6, dt);
+    sea.B.forEach((b, i) => { seaU.B.value[i].fromArray(b); seaU.O.value[i].fromArray(sea.O[i]); });
+    const a = waveDir * D2R; flow.value.x -= Math.sin(a) * dt; flow.value.y += Math.cos(a) * dt;
   }
-  const waveY = (x, z) => { let y = 0; waveU.value.forEach((w, i) => y += w.w * Math.sin((w.x * (x - waveO.value.x) + w.y * (z - waveO.value.y)) * w.z - waveP.value[i])); return y; };
+  const waveY = sea.y;
   let waterMat, water;
   function makeWater() {
     const N = Q.water, R = Math.round(N * 0.8), pos = [], idx = [];
@@ -179,57 +172,61 @@ export function createGfx(canvas, opt) {
     for (let i = 0; i < R; i++) for (let j = 0; j < N; j++) { const a = i * (N + 1) + j, b = a + N + 1; idx.push(a, a + 1, b, a + 1, b + 1, b); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
     if (water) { scene.remove(water); water.geometry.dispose(); waterMat.dispose(); }
+    const spacing = Math.max(Math.PI * 2 / N, Math.pow(12000 / 1.5, 1 / R) - 1); // шаг сетки на метр удаления
     waterMat = new THREE.ShaderMaterial({
+      defines: { OCT: Q.oct },
       uniforms: {
-        W: waveU, Ph: waveP, wo: waveO, flow, sky: { value: skyRT?.texture }, map: skyUni.map, over: skyUni.over, night: skyUni.night, fog: skyUni.fog, fogC: skyUni.fogC, sunDir: skyUni.sunDir,
+        ...seaU, camRel, flow, sky: { value: skyRT?.texture }, map: skyUni.map, over: skyUni.over, night: skyUni.night, fog: skyUni.fog, fogC: skyUni.fogC, sunDir: skyUni.sunDir,
         t: skyUni.t, shoreMap: { value: shoreTex }, bb: { value: new THREE.Vector4(BOUNDS.x0, BOUNDS.z0, BOUNDS.x1 - BOUNDS.x0, BOUNDS.z1 - BOUNDS.z0) },
-        rip: { value: null }, ripC: { value: ripCenter }, ripOn: { value: 0 }, ripPx: { value: 1 }, wind: { value: 6 }, hazeK: { value: 0.0001 }
+        rip: { value: null }, ripC: { value: ripCenter }, ripOn: { value: 0 }, ripPx: { value: 1 }, wind: { value: 6 }, hazeK: { value: 0.0001 }, spacing: { value: spacing }
       },
-      vertexShader: `uniform vec4 W[5]; uniform float Ph[5]; uniform vec2 wo; varying vec3 vW; varying vec2 vB; varying float vFade, vCrest;
+      vertexShader: `uniform vec2 camRel; uniform float spacing; varying vec3 vW; varying vec2 vB, vD; varying float vFade; ${SEA_GLSL}
         void main(){
-          vec3 p=(modelMatrix*vec4(position,1.0)).xyz; vB=p.xz;
-          float dist=length(position.xz); vFade=1.0-smoothstep(250.0,1400.0,dist); float crest=0.0;
-          vec3 q=p;
-          for(int i=0;i<5;i++){ float ph=dot(W[i].xy,p.xz-wo)*W[i].z-Ph[i]; float a=W[i].w*vFade; q.y+=a*sin(ph); q.xz+=W[i].xy*a*0.55*cos(ph); crest+=sin(ph)*W[i].w; }
-          vCrest=crest; vW=q; gl_Position=projectionMatrix*viewMatrix*vec4(q,1.0);
+          vec3 p=(modelMatrix*vec4(position,1.0)).xyz; vB=p.xz; vD=position.xz+camRel;
+          float dist=length(position.xz); vFade=1.0-smoothstep(250.0,1400.0,dist);
+          // октава гаснет, когда сетка уже не может её передать
+          for(int i=0;i<2;i++){ float w=1.0-smoothstep(0.25,0.55,dist*spacing/seaLen(i)); if(w>0.0) p.y+=seaLayer(i,vD)*w; }
+          vW=p; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.0);
         }`,
-      fragmentShader: `uniform vec4 W[5]; uniform float Ph[5]; uniform vec2 wo,flow; uniform vec3 sunDir; uniform float t,wind,ripOn,ripPx,hazeK; uniform sampler2D shoreMap,rip; uniform vec4 bb; uniform vec2 ripC;
-        varying vec3 vW; varying vec2 vB; varying float vFade, vCrest; ${skyCommon}
-        float h(vec2 p){ vec3 q=fract(vec3(p.xyx)*0.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
-        float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.0),f.x),f.y); }
+      fragmentShader: `uniform vec2 flow; uniform vec3 sunDir; uniform float t,wind,ripOn,ripPx,hazeK; uniform sampler2D shoreMap,rip; uniform vec4 bb; uniform vec2 ripC;
+        varying vec3 vW; varying vec2 vB, vD; varying float vFade; ${skyCommon} ${SEA_GLSL}
         void main(){
           vec3 V=cameraPosition-vW; float dist=length(V); V/=dist;
-          vec2 sl=vec2(0.0);
-          for(int i=0;i<5;i++){ float ph=dot(W[i].xy,vB-wo)*W[i].z-Ph[i]; sl+=W[i].xy*W[i].z*W[i].w*cos(ph)*mix(0.35,1.0,vFade); }
-          vec2 wd=W[0].xy; float ch=clamp(0.25+wind/22.0,0.2,1.0);
-          float fine=1.0-smoothstep(60.0,900.0,dist);
-          for(int i=0;i<3;i++){
-            float s=i==0?0.21:i==1?0.55:1.3; vec2 p=vB*s-flow*(0.35+float(i)*0.2)*s;
-            float e=0.3; float c=n(p);
-            sl+=vec2(n(p+vec2(e,0))-c,n(p+vec2(0,e))-c)*ch*(i==0?0.55:0.35)*mix(0.15,1.0,fine);
+          // нормаль по полной высоте; мелкие октавы гаснут, когда становятся меньше пикселя
+          float px=max(length(dFdx(vD)),length(dFdy(vD)));
+          float e=max(0.04,px*0.7), y=0.0, yx=0.0, yz=0.0;
+          for(int i=0;i<OCT;i++){
+            float w=1.0-smoothstep(0.3,1.0,px/seaLen(i)); if(w<=0.0) continue;
+            y+=seaLayer(i,vD)*w; yx+=seaLayer(i,vD+vec2(e,0.0))*w; yz+=seaLayer(i,vD+vec2(0.0,e))*w;
           }
+          vec2 sl=vec2(yx-y,yz-y)/e;
           float foam=0.0;
           if(ripOn>0.5){
             vec2 u=(vB-ripC)/220.0+0.5;
             if(u.x>0.0&&u.x<1.0&&u.y>0.0&&u.y<1.0){
               float c=texture2D(rip,u).r;
               sl+=vec2(texture2D(rip,u+vec2(ripPx,0)).r-c, texture2D(rip,u+vec2(0,ripPx)).r-c)*2.6;
-              foam=smoothstep(0.05,0.7,texture2D(rip,u).b)*(0.4+0.8*n(vB*1.7));
+              foam=smoothstep(0.05,0.7,texture2D(rip,u).b)*(0.8+0.4*seaNoise(vB*1.7));
             }
           }
           vec3 N=normalize(vec3(-sl.x,1.0,-sl.y));
           vec3 R=reflect(-V,N); R.y=abs(R.y);
-          float F=0.02+0.98*pow(1.0-max(dot(N,V),0.0),5.0);
-          float day=1.0-night*0.93;
+          // дальше — окраска как в Oceanara; расчёт в её гамме (итог там pow(c,0.65)), в конце перевод в линейную
+          float F=min(pow(clamp(1.0-dot(N,V),0.0,1.0),3.0),0.5);
+          float day=clamp(sunDir.y*3.5+0.06,0.07,1.0);
           float sd=texture2D(shoreMap,(vB-bb.xy)/bb.zw).r;
-          vec3 deep=mix(vec3(0.008,0.035,0.055),vec3(0.02,0.035,0.045),over);
-          vec3 body=mix(vec3(0.055,0.075,0.035),deep,smoothstep(0.0,0.5,sd))*day;
-          body+=vec3(0.02,0.08,0.07)*max(vCrest,0.0)*0.6*day*(1.0-over*0.6);
-          vec3 c=mix(body,skyColor(R),F*0.95);
-          c+=vec3(1.0,0.82,0.55)*pow(max(dot(R,sunDir),0.0),420.0)*3.0*(1.0-over)*(1.0-fog)*step(0.0,sunDir.y);
-          float cap=smoothstep(0.55,1.0,vCrest/(0.012*wind*wind*0.6+0.3))*smoothstep(8.0,16.0,wind);
-          cap*=smoothstep(0.45,0.8,n(vB*0.33+t*0.3)*0.6+n(vB*1.9)*0.4)*vFade;
-          float surf=(1.0-smoothstep(0.0,0.07,sd))*smoothstep(0.5,0.85,n(vB*0.23+vec2(t*0.35,0.0)));
+          vec3 base=mix(vec3(0.0,0.01,0.04), mix(vec3(0.0,0.09,0.18),vec3(0.035,0.08,0.11),over), day);
+          vec3 water=mix(vec3(0.1,0.15,0.2), mix(vec3(0.0,1.0,1.0),vec3(0.22,0.5,0.55),over), day);
+          base=mix(vec3(0.11,0.14,0.08)*day,base,smoothstep(0.0,0.45,sd));
+          vec3 col=base+pow(max(dot(N,sunDir)*0.4+0.6,0.0),80.0)*water*0.12;
+          col=mix(col, pow(skyColor(R),vec3(0.7)), F);
+          col+=water*max(y+0.25*A[0],0.0)*0.18*max(1.0-dist*dist*0.00004,0.0);
+          float sh=max(90.0,3000.0/max(dist,1.0));
+          col+=vec3(pow(max(dot(reflect(-V,N),sunDir),0.0),sh)*min((sh+8.0)/(8.0*3.14159265),6.0)*0.22)*(1.0-over)*(1.0-fog)*(1.0-night)*step(0.0,sunDir.y);
+          vec3 c=pow(max(col,0.0),vec3(1.43));
+          float cap=smoothstep(0.55,1.05,y/(A[0]*1.1+0.05))*smoothstep(8.0,16.0,wind);
+          cap*=smoothstep(-0.1,0.6,seaNoise(vB*0.33+t*0.3)*0.6+seaNoise(vB*1.9)*0.4)*vFade;
+          float surf=(1.0-smoothstep(0.0,0.07,sd))*smoothstep(0.0,0.7,seaNoise(vB*0.23+vec2(t*0.35,0.0)));
           c=mix(c,vec3(0.75,0.8,0.82)*day,clamp(foam*0.75+cap+surf*0.6,0.0,0.9));
           float hz=1.0-exp(-dist*hazeK);
           c=mix(c,skyColor(normalize(vec3(-V.x,0.012,-V.z))),hz);
@@ -601,6 +598,7 @@ export function createGfx(canvas, opt) {
       camera.lookAt(camTarget);
     }
     water.position.set(camera.position.x, 0, camera.position.z);
+    camRel.value.set(camera.position.x - sea.origin[0], camera.position.z - sea.origin[1]);
     if (Math.hypot(s.x - treeAt.x, s.z - treeAt.y) > 1400) makeTrees(s.x, s.z);
 
     // дождь
@@ -619,7 +617,7 @@ export function createGfx(canvas, opt) {
   return {
     frame, setTraffic, setView, ready, scene,
     zoomTo(d) { cam.dist = clamp(d, 6, 260); },
-    setQuality(q) { const old = Q; Q = { ...q }; if (old.water !== Q.water) makeWater(); if (old.trees !== Q.trees) makeTrees(); if (old.sky[0] !== Q.sky[0]) makeSky(); if (old.ripple !== Q.ripple) makeRipple(); resize(); },
+    setQuality(q) { const old = Q; Q = { ...q }; if (old.water !== Q.water || old.oct !== Q.oct) makeWater(); if (old.trees !== Q.trees) makeTrees(); if (old.sky[0] !== Q.sky[0]) makeSky(); if (old.ripple !== Q.ripple) makeRipple(); resize(); },
     setScale(k) { k = clamp(k, 0.3, 1); if (Math.abs(k - dyn) < 0.002) return; dyn = k; resize(); },
     get fps() { return Q.fps; }, get scale() { return dyn; }, get opt() { return Q; }, renderer
   };
