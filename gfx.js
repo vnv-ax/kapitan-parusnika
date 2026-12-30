@@ -65,7 +65,8 @@ export function createGfx(canvas, opt) {
     skyUni.map.value = skyRT.texture; if (waterMat) waterMat.uniforms.sky.value = skyRT.texture;
     lastSky = -1e9;
   }
-  const skyUni = { map: { value: null }, sunDir: { value: sunDir }, over: { value: 0.2 }, t: { value: 0 }, clouds: { value: 1 }, drift: { value: new THREE.Vector2() }, night: { value: 0 }, fogC: { value: new THREE.Color() }, fog: { value: 0 } };
+  const moonDir = new THREE.Vector3(0, -1, 0);
+  const skyUni = { map: { value: null }, sunDir: { value: sunDir }, moonDir: { value: moonDir }, moonPhase: { value: 0.2 }, over: { value: 0.2 }, t: { value: 0 }, clouds: { value: 1 }, drift: { value: new THREE.Vector2() }, night: { value: 0 }, fogC: { value: new THREE.Color() }, fog: { value: 0 } };
   const skyCommon = `
     uniform sampler2D map; uniform float over,night,fog; uniform vec3 fogC;
     vec3 skyColor(vec3 d){
@@ -80,22 +81,92 @@ export function createGfx(canvas, opt) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({
     uniforms: skyUni, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
     vertexShader: 'varying vec3 vD; void main(){ vD=position; vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.0); gl_Position=p.xyww; }',
-    fragmentShader: `varying vec3 vD; uniform vec3 sunDir; uniform float t,clouds; uniform vec2 drift; ${skyCommon}
+    fragmentShader: `varying vec3 vD; uniform vec3 sunDir,moonDir; uniform float t,clouds,moonPhase; uniform vec2 drift; ${skyCommon}
       float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
       float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.0),f.x),f.y); }
       float fbm(vec2 p){ float a=0.5,s=0.0; for(int i=0;i<5;i++){ s+=a*n(p); p=p*2.03+17.0; a*=0.5;} return s; }
+      vec2 sph(vec3 d){ return vec2(atan(d.z,d.x), asin(clamp(d.y,-1.0,1.0))); }
+      vec3 starLayer(vec3 d, float scale, float threshold, float size, float tw){
+        vec2 p = sph(d);
+        float cy = max(abs(cos(p.y)), 0.08);
+        vec2 g = vec2(p.x * scale * 0.3183099, p.y * scale * 0.6366198);
+        g.x *= cy;
+        vec2 id = floor(g);
+        vec2 f = fract(g) - 0.5;
+        float r = h(id);
+        if (r < threshold) return vec3(0.0);
+        vec2 j = vec2(h(id + 17.3), h(id + 91.7)) - 0.5;
+        float d2 = dot(f - j * 0.7, f - j * 0.7);
+        float m = smoothstep(size, 0.0, d2);
+        float twk = 1.0 - tw + tw * (0.65 + 0.35 * sin(t * (1.2 + r * 3.5) + r * 60.0));
+        float mag = mix(0.35, 1.25, pow((r - threshold) / max(0.0001, 1.0 - threshold), 1.7));
+        vec3 tint = mix(vec3(1.0, 0.95, 0.86), vec3(0.82, 0.9, 1.0), h(id + 3.1));
+        return tint * m * mag * twk;
+      }
       void main(){
         vec3 d=normalize(vD); vec3 c=skyColor(d);
         float mu=max(dot(d,sunDir),0.0);
         c+=vec3(1.0,0.85,0.6)*(smoothstep(0.99985,0.99995,mu)*4.0+pow(mu,600.0)*0.5)*(1.0-over)*(1.0-fog);
+
+        float nvis = smoothstep(0.05, 0.45, night) * (1.0 - over) * (1.0 - fog);
+        if(nvis>0.001 && d.y>-0.05){
+          float skyFade = smoothstep(-0.03, 0.18, d.y);
+          // Млечный Путь: мягкая шумовая полоса
+          vec2 sp = sph(d);
+          float band = exp(-pow(abs(sp.y - 0.35 * sin(sp.x * 1.4 + 0.6)) * 1.9, 2.0));
+          float milky = fbm(vec2(sp.x * 2.2, sp.y * 4.0) + 3.0) * band;
+          vec3 stars = vec3(0.0);
+          stars += starLayer(d, 90.0, 0.992, 0.010, 0.18) * 1.5;
+          stars += starLayer(d, 150.0, 0.986, 0.006, 0.28) * 1.0;
+          stars += starLayer(d, 240.0, 0.983, 0.0035, 0.35) * 0.72;
+          stars += starLayer(d, 360.0, 0.989, 0.0020, 0.22) * 0.55;
+          c += stars * nvis * skyFade;
+          c += vec3(0.55, 0.62, 0.85) * milky * 0.12 * nvis * skyFade;
+          c += vec3(0.85, 0.86, 0.95) * milky * 0.05 * nvis * skyFade;
+        }
+
+        // Луна
+        vec3 md = normalize(moonDir);
+        float moonAbove = smoothstep(-0.08, 0.04, md.y);
+        if(moonAbove>0.001){
+          float mcos = max(dot(d, md), 0.0);
+          float mdist = acos(clamp(mcos, -1.0, 1.0));
+          float phase = moonPhase;
+          float full = 1.0 - abs(phase - 0.5) * 2.0; // 0 новолуние, 1 полнолуние
+          float mvis = moonAbove * (1.0 - fog * 0.85) * (1.0 - over * 0.75) * (0.2 + 0.8 * smoothstep(0.0, 0.35, night));
+          // свечение ореола
+          c += vec3(0.60, 0.68, 0.90) * (pow(mcos, 80.0) * 0.25 + pow(mcos, 900.0) * 0.55) * mvis * (0.18 + 0.82 * full);
+          // диск луны
+          float disc = 1.0 - smoothstep(0.0085, 0.0105, mdist);
+          if(disc > 0.0){
+            // простая фаза: сдвинутая "тень" по локальной оси
+            vec3 up = abs(md.y) < 0.99 ? vec3(0.0,1.0,0.0) : vec3(1.0,0.0,0.0);
+            vec3 rt = normalize(cross(up, md));
+            vec2 lp = vec2(dot(d, rt), dot(d, up - md * dot(up, md)));
+            lp = (lp / 0.0105) * 1.2;
+            float k = (phase - 0.5) * 2.0; // -1..1
+            float shade = smoothstep(-0.18, 0.18, lp.x + k * 1.15);
+            float lit = mix(shade, 1.0 - shade, step(0.5, phase));
+            lit = mix(lit, 1.0, smoothstep(0.86, 1.0, full));
+            lit = max(lit, 0.03);
+            vec3 mcol = vec3(0.92, 0.93, 0.96) * (0.55 + 0.45 * lit);
+            mcol *= 0.55 + 0.45 * full;
+            c = mix(c, mcol, disc * mvis);
+          }
+          // лунный свет слегка подсвечивает ночное небо
+          c += vec3(0.03, 0.045, 0.07) * pow(mcos, 8.0) * mvis * full * (1.0 - night * 0.2);
+        }
+
         if(clouds>0.5 && d.y>0.0){
           vec2 uv=d.xz/(d.y+0.12)*1.4-drift;
           float f=fbm(uv); float cov=smoothstep(0.72-over*0.5,0.95-over*0.35,f);
           vec3 lit=mix(vec3(0.95,0.93,0.9),vec3(0.36,0.4,0.47),over)*(1.0-night*0.92)*(0.75+0.5*fbm(uv*2.3));
           lit*=mix(vec3(1.0,0.6,0.4),vec3(1.0),smoothstep(0.0,0.25,sunDir.y));
+          // лёгкая подсветка облаков луной ночью
+          float moonGlow = max(dot(normalize(moonDir), vec3(0.0,1.0,0.0)), 0.0) * (1.0 - abs(moonPhase - 0.5) * 2.0);
+          lit += vec3(0.05, 0.07, 0.11) * moonGlow * night;
           c=mix(c,lit,cov*smoothstep(0.0,0.18,d.y)*(1.0-fog));
         }
-        if(night>0.3 && d.y>0.0){ float s=step(0.9975,h(floor(d.xz/(d.y+0.3)*260.0))); c+=s*(night-0.3)*(1.0-over); }
         gl_FragColor=vec4(c,1.0);
         #include <colorspace_fragment>
       }`
@@ -459,6 +530,15 @@ export function createGfx(canvas, opt) {
     const el = sunEl(S.t);
     const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(lat) - Math.tan(dec) * Math.cos(lat)) + Math.PI;
     sunDir.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+    // простая лунная орбита: достаточно правдоподобия для неба, не астрономический альманах
+    const d = S.t / 86400;
+    const phase = ((d / 29.530588853) % 1 + 1) % 1; // 0 новолуние, 0.5 полнолуние
+    const mDec = 20 * D2R * Math.sin(2 * Math.PI * d / 27.321661);
+    const mH = ((h - 12) * 15 + phase * 360) * D2R;
+    const mEl = Math.asin(Math.sin(lat) * Math.sin(mDec) + Math.cos(lat) * Math.cos(mDec) * Math.cos(mH));
+    const mAz = Math.atan2(Math.sin(mH), Math.cos(mH) * Math.sin(lat) - Math.tan(mDec) * Math.cos(lat)) + Math.PI;
+    moonDir.set(Math.sin(mAz) * Math.cos(mEl), Math.sin(mEl), -Math.cos(mAz) * Math.cos(mEl));
+    skyUni.moonPhase.value = phase;
     return el;
   }
   const fogCol = new THREE.Color();
@@ -476,9 +556,12 @@ export function createGfx(canvas, opt) {
     scene.fog.density = haze;
     sun.position.copy(sunDir).multiplyScalar(100); if (el < 0.02) sun.position.set(30, 60, 20);
     const low = clamp(el / 0.3, 0, 1);
+    const moonFull = 1 - Math.abs(skyUni.moonPhase.value - 0.5) * 2;
+    const moonUp = clamp(moonDir.y * 3 + 0.1, 0, 1);
+    const moonLight = night * moonFull * moonUp * (1 - over * 0.75) * (1 - fog * 0.85);
     sun.color.setRGB(1, 0.62 + 0.33 * low, 0.4 + 0.45 * low);
-    sun.intensity = (2.4 * (1 - over * 0.75) * clamp(el * 8 + 0.3, 0, 1)) + night * 0.25;
-    hemi.intensity = 0.3 + 1.3 * dayL * (1 - over * 0.25);
+    sun.intensity = (2.4 * (1 - over * 0.75) * clamp(el * 8 + 0.3, 0, 1)) + night * 0.18 + moonLight * 0.22;
+    hemi.intensity = 0.3 + 1.3 * dayL * (1 - over * 0.25) + moonLight * 0.22;
     lamps.forEach(l => l.visible = night > 0.2 || fog > 0.5);
 
     if (time - lastSky > 1 && (Math.abs(sunDir.y - lastSunY) > 0.004 || lastSky < 0)) {
