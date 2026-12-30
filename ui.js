@@ -1,4 +1,5 @@
 import * as G from './sim.js';
+import * as K from './cases.js';
 import * as V from './service.js';
 import * as E from './events.js';
 import * as C from './crew.js';
@@ -28,7 +29,7 @@ const SPEEDS = [[1, 'Я на шканцах (×1)', 'обычное время']
 function addressees() {
   const port = !!S.port, parts = Object.entries(V.PARTS);
   const officer = [
-    cmd('Доложить обстановку', status), cmd('Доложить предписания', offers, 'задание почта груз'),
+    cmd('Проблемы в коллективе', () => open('cases'), 'дело суд расследование жалоба проступок'), cmd('Доложить обстановку', status), cmd('Доложить предписания', offers, 'задание почта груз'),
     ...(port && !S.task ? S.offers.map((o, i) => cmd(`Принять предписание №${i + 1}`, () => V.acceptTask(i), o.toName)) : []),
     ...(port && !S.task ? S.offers.map((o, i) => o.passengers && cmd(`Принять №${i + 1} без пассажиров`, () => V.acceptTask(i, true), 'отказать')).filter(Boolean) : []),
     cmd('Грузить груз', V.loadCargo, 'принять трюм'), cmd('Сдать груз', V.deliver, 'почту доставить'),
@@ -222,14 +223,14 @@ function say(who, text, cls = '', to) {
 }
 
 // ---------- журнал и прочие листы ----------
-const TABS = { log: 'Шканечный журнал', nlog: 'Штурманский', talk: 'Доклады', task: 'Предписание', chart: 'Карта', crew: 'Экипаж', watch: 'Вахты', stores: 'Припасы и судно', service: 'Служба', notes: 'Записки капитана', ship: 'Устройство', opt: 'Настройки' };
+const TABS = { log: 'Шканечный журнал', nlog: 'Штурманский', talk: 'Доклады', task: 'Предписание', cases: 'Проблемы в коллективе', chart: 'Карта', crew: 'Экипаж', watch: 'Вахты', stores: 'Припасы и судно', service: 'Служба', notes: 'Записки капитана', ship: 'Устройство', opt: 'Настройки' };
 let dossier = null; // чьё личное дело открыто
 function open(name) {
   tab = name; if (name !== 'watch') wsel = null;
   if (name !== 'crew') dossier = null;
   $('book').hidden = false; input.blur(); sug.hidden = true;
   const nav = $('tabs'); nav.textContent = '';
-  for (const [k, v] of Object.entries(TABS)) { const b = el('button', k === name ? 'on' : '', v); b.onclick = () => open(k); nav.append(b); }
+  for (const [k, v] of Object.entries(TABS)) { const n = k === 'cases' && S.cases ? K.openCases().length : 0; const b = el('button', k === name ? 'on' : '', n ? `${v} (${n})` : v); b.onclick = () => open(k); nav.append(b); }
   const x = el('button', 'x', '×'); x.setAttribute('aria-label', 'Закрыть'); x.onclick = close; nav.prepend(x);
   render();
   nav.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -278,6 +279,8 @@ function render() {
     else if (S.port) { if (!S.offers.length) V.makeOffers(); p('Почтмейстер порта предлагает на выбор:'); table(['Что доставить', 'Куда', 'Срок', ''], S.offers.map((o, i) => { const d = el('div'); d.append(btn('Принять', () => V.acceptTask(i))); if (o.passengers) d.append(' ', btn('Без пассажиров', () => V.acceptTask(i, true))); return [o.t + (o.passengers ? ` и ${o.passengers.who} (плата ${o.passengers.fee} руб.)` : ''), o.toName, `${o.hours} ч`, d]; })); }
     else p('Новые предписания получают в гавани.');
     h('Порядок службы'); p('1. Утвердить роспись вахт. 2. Принять предписание. 3. Принять припасы и груз. 4. Боцману сняться с якоря. 5. Штурману вести либо командовать рулевому самому. 6. На рейде убрать паруса и отдать якорь. 7. Сдать груз.');
+  } else if (tab === 'cases') {
+    casesPage(page, h, p, btn);
   } else if (tab === 'chart') {
     chartView(page);
   } else if (tab === 'crew') {
@@ -345,6 +348,73 @@ function render() {
     const id = wfocus; wfocus = null;
     [...page.querySelectorAll('.wcard2,.wtile')].find(c => c.dataset.id === id)?.focus({ preventScroll: true });
   }
+}
+
+// ---------- проблемы в коллективе ----------
+const casesSig = () => [S.caseRev || 0, ...(S.cases ? K.openCases() : []).map(c => c.pending ? leftHM(c.pending.at - S.t) : '')].join('|');
+let trial = null, face = null, shownSig = ''; // открытый приговор и первый из пары на очной ставке
+function casesPage(page, h, p, btn) {
+  shownSig = casesSig();
+  h('Проблемы в коллективе');
+  p('Разбирайте дела по Уставу морскому: дознание, статья, приговор. Капитан сам чинит только телесные наказания нижних чинов; смерть, галеры, лишение чина и дела офицеров — воинский суд. За самосуд и неправый суд отвечают перед командой и Адмиралтейством.', 'mute');
+  const open = S.cases ? K.openCases() : [];
+  if (!open.length) p('Пока всё тихо.', 'mute');
+  const row = (...kids) => { const r = el('div', 'row'); r.append(...kids); page.append(r); return r; };
+  const verdictTag = (c, o) => c.advice?.clerk && o.legal ? ' · по уставу' : '';
+  const advice = (c, busy) => {
+    row(btn('Совет офицеров', () => K.askOfficers(c.id), busy), btn('Спросить писаря', () => K.askClerk(c.id), busy));
+    if (c.advice?.officers?.length) c.advice.officers.forEach(a => p(`${a.who}: «${a.say}»`, 'mute'));
+    if (c.advice?.clerk && c.advice.clerkText) c.advice.clerkText.split('\n').forEach(l => p(l, 'mute'));
+  };
+  for (const c of open) {
+    const box = el('h3', '', c.title); page.append(box);
+    p(c.complaint); p(c.law, 'mute');
+    const who = c.who.map(id => S.crew.find(q => q.id === id)).filter(Boolean);
+    if (c.court) {
+      const q = S.crew.find(z => z.id === c.court.pid);
+      p(`Дело у воинского суда${q ? `: судят ${K.nm(q)}` : ''}. Решение будет объявлено не раньше ${when(c.court.at)}${S.port ? ' или по прибытии в гавань' : ''}.`, 'warn');
+      if (c.notes.length) c.notes.slice().reverse().forEach(n => p(`${when(n.t)} — ${n.text}`));
+      continue;
+    }
+    if (c.type === 'minor') {
+      const q = who[0];
+      advice(c, false);
+      if (q && !(c.acquitted || []).includes(q.id)) {
+        row(...K.verdicts(c, q.id).map(o => btn(o.t + verdictTag(c, o), () => K.judge(c.id, q.id, o.id))));
+      }
+      if (c.notes.length) c.notes.slice().reverse().forEach(n => p(`${when(n.t)} — ${n.text}`));
+      continue;
+    }
+    const busy = !!c.pending;
+    if (busy) p(`Идёт: ${K.ACTIONS[c.pending.a].t.toLowerCase()}, ещё ${leftHM(c.pending.at - S.t)}.`, 'warn');
+    row(btn(c.type === 'sub' ? 'Осмотреть побои' : 'Осмотреть место', () => K.act(c.id, 'scene'), busy || K.wasDone(c, 'scene')),
+      btn('Расспросить кубрик', () => K.act(c.id, 'rumor'), busy || K.wasDone(c, 'rumor')));
+    advice(c, busy);
+    for (const q of who) {
+      const acquitted = (c.acquitted || []).includes(q.id);
+      const first = face?.c === c.id ? face.q : null;
+      const faceBtn = first === q.id ? btn('Отменить ставку', () => { face = null; })
+        : first ? btn(`Свести с ${S.crew.find(z => z.id === first)?.last}`, () => { K.act(c.id, 'face', first, q.id); face = null; }, busy || K.wasDone(c, 'face', first, q.id))
+          : btn('Очная ставка', () => { face = { c: c.id, q: q.id }; }, busy);
+      const r = row(el('span', '', K.nm(q) + (acquitted ? ' (оправдан)' : '')), btn('Допросить', () => K.act(c.id, 'ask', q.id), busy || K.wasDone(c, 'ask', q.id)),
+        btn('Обыскать', () => K.act(c.id, 'search', q.id), busy || K.wasDone(c, 'search', q.id)), faceBtn,
+        btn('Обвинить', () => { trial = { c: c.id, q: q.id }; }, acquitted));
+      r.title = fullName(q);
+    }
+    if (trial?.c === c.id) {
+      const q = who.find(z => z.id === trial.q);
+      if (q) {
+        const opts = K.verdicts(c, q.id);
+        p(`Приговор: ${K.nm(q)}.`);
+        if (opts.length) row(...opts.map(o => btn(o.t + verdictTag(c, o), () => { K.judge(c.id, q.id, o.id); trial = null; })), btn('Отмена', () => { trial = null; }));
+        else { trial = null; }
+      } else trial = null;
+    }
+    if (c.notes.length) c.notes.slice().reverse().forEach(n => p(`${when(n.t)} — ${n.text}`));
+    row(btn('Замять дело (без суда)', () => K.drop(c.id)));
+  }
+  const closed = (S.cases || []).filter(c => c.closed).reverse().slice(0, 8);
+  if (closed.length) { h('Решённые дела'); closed.forEach(c => p(`${when(c.closed.t)} — ${c.title}: ${c.closed.how}.`, 'mute')); }
 }
 
 // ---------- личное дело ----------
@@ -1278,6 +1348,7 @@ function main() {
         const note = $('page').querySelector('input.note'); // недописанную запись не стираем
         if (!note || (!note.value && document.activeElement !== note)) render();
       }
+      if (tab === 'cases' && casesSig() !== shownSig) render();
       if (audio && cfg.sound) { audio.gain.gain.value = 0.25 + S.wind.spd * 0.045; audio.f.frequency.value = 200 + S.wind.spd * 45 + Math.abs(s.u) * 40; }
     } else idle.ship.x -= dt * 2;
     gfx.frame(running ? S : idle, dt);

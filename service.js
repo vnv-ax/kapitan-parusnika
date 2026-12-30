@@ -297,6 +297,7 @@ export function dismiss(id) {
   if (!s.port) return G.report(G.by('michman'), 'Списать на берег можно только в гавани.');
   if (s.crew.length <= 10) return G.report(G.by('michman'), 'Без людей кутер не уведём, ваше благородие.');
   const p = s.crew.find(p => p.id === id); if (!p) return;
+  G.hooks.dismiss?.forEach(f => f(p));
   remove(p);
   if (p.t.weight > 60) C.trust(s, -4, 0, 5); 
   G.report(G.by('michman'), `${fullName(p)} списан на берег.`, 1);
