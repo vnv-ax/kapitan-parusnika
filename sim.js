@@ -35,7 +35,7 @@ export function newGame(crew) {
   S = {
     v: 2, t: t0, scale: 1,
     crew: crew || makeCrew(),
-    ship: { x: port.x, z: port.z, hdg: 50, u: 0, lee: 0, r: 0, heel: 0, rudder: 0,
+    ship: { x: port.x, z: port.z, hdg: 50, u: 0, lee: 0, r: 0, heel: 0, heelR: 0, rudder: 0,
       sails: { main: 0, stay: 0, jib: 0, top: 0, square: 0 }, reefs: 0, trim: 0, side: 1, anchored: true, aground: false, water: 8, load: 20000 },
     gear: Object.fromEntries(['hull', 'spars', 'standing', 'running', 'sails', 'anchors', 'pump', 'boat'].map(k => { const v = Math.round(rnd(82, 96)); return [k, { v, k: v, at: timeOf(5, 1, 4) }]; })),
     helm: { mode: 'course', course: 250, man: null },
@@ -59,6 +59,7 @@ export function loadGame(data) {
   if (!S.lastHour) S.lastHour = Math.floor(S.t / 3600);
   S.complement = Math.max(S.complement || 0, CREW_MAX);
   warmRoute();
+  S.ship.heelR ||= 0;
   S.nurses ||= {}; S.flags ||= {}; S.flags.relKnown ||= {}; S.flags.leaves ||= {};
   for (const p of S.crew) {
     if (!p.record) p.record = p.rec || [];
@@ -462,13 +463,19 @@ function weather(dt) {
 export const waveHeight = (v = S.wind.spd) => clamp(0.009 * v * v, 0.08, 2.6);
 
 // ---------- гидродинамика ----------
+const RHO_AIR = 1.225, RHO_W = 1025;
+const LOA = 28;             // длина корпуса, м (для моментов инерции)
+const RUDDER_AREA = 1.20;   // площадь пера руля, м²
+const RUDDER_ARM = -12.5;   // плечо руля от центра тяжести, м (за кормой)
+const CE_HEIGHT = 10.5;     // высота центра парусности, м
+const GM = 0.65;            // метацентрическая высота, м
 function sailCoef(alpha) {
   if (alpha <= 0) return [0, 0.12];
   const cl = alpha < 8 ? alpha / 8 * 0.6 : alpha < 27 ? 0.6 + (alpha - 8) / 19 * 0.85 : 1.45 * Math.cos(clamp((alpha - 27) / 63, 0, 1) * Math.PI / 2);
   return [cl, 0.09 + 1.25 * Math.sin(Math.min(alpha, 90) * D2R) ** 2];
 }
 function physics(dt) {
-  const s = S.ship, w = S.wind, h = S.helm;
+  const s = S.ship, w = S.wind, h = S.helm, G = S.gear;
   const hd = s.hdg * D2R, fx = Math.sin(hd), fz = -Math.cos(hd), sx = Math.cos(hd), sz = Math.sin(hd);
   const V = w.spd + w.gust, wx = -Math.sin(w.dir * D2R) * V, wz = Math.cos(w.dir * D2R) * V;
   const rx = wx - (fx * s.u + sx * s.lee), rz = wz - (fz * s.u + sz * s.lee);
@@ -479,8 +486,7 @@ function physics(dt) {
   const beta = clamp(clamp(awa - 27, 6, 82) + s.trim, 4, 88);
   s.boom = beta;
   let drive = 0, lat = 0;
-  const G = S.gear;
-  const q = 0.5 * 1.22 * aws * aws * (0.45 + 0.55 * G.sails.v / 100) * (0.6 + 0.4 * Math.min(G.standing.v, G.running.v, G.spars.v) / 100);
+  const q = 0.5 * RHO_AIR * aws * aws * (0.45 + 0.55 * G.sails.v / 100) * (0.6 + 0.4 * Math.min(G.standing.v, G.running.v, G.spars.v) / 100);
   s.luff = awa - beta < 3;
   for (const k in SAILS) {
     if (!s.sails[k]) continue;
@@ -494,21 +500,26 @@ function physics(dt) {
     drive += L * Math.sin(awa * D2R) - D * Math.cos(awa * D2R);
     lat += L * Math.cos(awa * D2R) + D * Math.sin(awa * D2R);
   }
+  const twaRaw = wrap(w.dir - s.hdg), atwa = Math.abs(twaRaw);
+  // В зоне левентика паруса не тянут: полощут и теряют подъёмную силу, а не только тягу
+  const noGo = clamp((atwa - 42) / 18, 0, 1);
+  drive *= noGo; lat *= noGo;
   drive -= q * 25 * Math.cos(awa * D2R); lat += q * 25 * Math.sin(awa * D2R); // корпус и такелаж
-  const mass = 150000 + s.load + s.water * 900;
-  const heelT = clamp(Math.atan(lat * 9.5 / (mass * 9.81 * 1.05)) / D2R, -55, 55);
-  s.heel += (heelT * side - s.heel) * (1 - Math.exp(-dt / 3));
-  if (drive > 0) drive *= clamp((Math.abs(wrap(w.dir - s.hdg)) - 42) / 18, 0, 1); // в левентике паруса не тянут
-  drive *= Math.cos(s.heel * D2R);
-  const wave = waveHeight();
-  const res = 520 * s.u * Math.abs(s.u) * (1 + (s.u / 5.8) ** 6) + 450 * s.u + wave * 1100 * Math.max(0, Math.cos(wrap(w.dir - s.hdg) * D2R)) * Math.min(1, Math.abs(s.u)) * Math.sign(s.u);
-  s.u += (drive - res) / (mass * 1.1) * dt; // присоединённая масса воды
-  if (s.u < -0.15) s.u = -0.15;
-  const kl = 17000 * Math.abs(s.u) + 2500, kd = 13000;
-  const vl = (-kl + Math.sqrt(kl * kl + 4 * kd * Math.abs(lat))) / (2 * kd);
-  s.lee += (-side * vl - s.lee) * (1 - Math.exp(-dt / 6));
 
-  // рулевой
+  const mass = 150000 + s.load + s.water * 900;
+  const heelRad = s.heel * D2R;
+  drive *= Math.cos(heelRad);
+
+  // Сопротивление корпуса по ходу и боковое сопротивление киля
+  const au = Math.abs(s.u), wave = waveHeight();
+  let res = 520 * s.u * au * (1 + (au / 5.8) ** 6) + 450 * s.u;
+  if (s.u > 0) res += wave * 1100 * Math.max(0, Math.cos(wrap(w.dir - s.hdg) * D2R)) * Math.min(1, s.u);
+  res += 900 * Math.abs(s.r) * au; // циркуляция добавляет сопротивление
+  const keel = 1 - 0.25 * Math.abs(Math.sin(heelRad));
+  const kl = (19000 * au + 4000) * keel, kd = 25000;
+  const Yh = -(kl * s.lee + kd * s.lee * Math.abs(s.lee));
+
+  // Рулевой: цель автопилота и перекладка пера
   let target = h.course;
   if (h.mode === 'wind') target = norm(w.dir - h.twa);
   if (h.mode === 'route') target = routeCourse();
@@ -519,47 +530,89 @@ function physics(dt) {
     target = norm(w.dir - side0 * 62);
     if (!s.anchored && flag('nogo', 3600)) report(by('helm'), 'Круче к ветру не идёт, держу бейдевинд. Для лавировки прикажите оверштаг или поручите штурману.', 1);
   }
-  // на руле — добрый рулевой своей вахты; без него судно рыщет и слушается хуже
   const wh = C.watchHelm(S);
   const man = wh || byRole('helm').find(p => C.onDeck(S, p)) || by('sailor');
   const hs = C.eff(man, 'helm') * (wh ? 1 : 0.55);
-  const err = wrap(target - s.hdg + Math.sin(S.t * 0.07) * (90 - hs) * 0.09 * (wh ? 1 : 1.8)); // рыскание
+  const err = wrap(target - s.hdg + Math.sin(S.t * 0.07) * (90 - hs) * 0.09 * (wh ? 1 : 1.8));
   if (!wh && !s.anchored && flag('nohelm', 7200)) report(by('michman'), 'На руле нет доброго рулевого — судно рыщет, курс держать трудно.', 1);
   const rud = h.man && Math.abs(err) > 15 ? h.man.dir : clamp(err / 22, -1, 1);
-  s.rudder += (rud - s.rudder) * (1 - Math.exp(-dt / 1.2));
+  s.rudder += (rud - s.rudder) * (1 - Math.exp(-dt / 1.1));
+
+  // Гидродинамика руля: поток у кормы зависит от хода, боковой скорости и рыскания
+  const vR = s.lee + RUDDER_ARM * s.r;
+  const flowR = Math.hypot(s.u, vR);
+  const delta = s.rudder * 0.65; // ≈37° максимальная перекладка
+  const alphaR = clamp(delta + Math.atan2(vR, Math.max(Math.abs(s.u), 0.8)), -0.9, 0.9);
+  const clR = clamp(2.4 * alphaR, -1.2, 1.2);
+  const qR = 0.5 * RHO_W * RUDDER_AREA * flowR * flowR;
+  const dirR = s.u >= 0 ? 1 : -1;
+  const Yr = -qR * clR * dirR;
+  const Xr = -qR * (0.12 * clR * clR + 0.02) * (s.u / Math.max(0.5, flowR));
+
+  // Моменты: руль, демпфирование корпуса, погодный руль от крена
+  const Nr = RUDDER_ARM * Yr;
+  const Ndamp = -(140000 + 150000 * au + 18000 * au * au) * s.r;
+  const Nweather = side * (s.sails.main ? 1 : 0) * Math.abs(s.heel) * 900;
+  // На малом ходу команда может развернуть судно, потравив или подобрав стаксель/грот
   const rigged = Object.values(s.sails).some(Boolean);
-  let steer = Math.max(s.u / 32, rigged ? 0.03 : Math.max(0, s.u) / 32);
-  if (h.man) steer = Math.max(steer, s.sails.stay || s.sails.jib ? 0.045 : 0.02);
-  if (!wh) steer *= 0.6;
-  const helmWeather = side * (s.sails.main ? 0.004 : 0) * (Math.abs(s.heel) / 20);
-  s.r += (s.rudder * steer + helmWeather - s.r) * (1 - Math.exp(-dt / 2.5));
-  if (s.anchored) { s.r = clamp(wrap(w.dir - s.hdg) / 90, -1, 1) * 0.03; s.u *= Math.exp(-dt / 3); s.lee *= Math.exp(-dt / 3); }
-  if (s.aground) { s.u = 0; s.lee = 0; s.r = 0; }
-  s.hdg = norm(s.hdg + s.r / D2R * dt);
-  const twa = wrap(w.dir - s.hdg);
-  if (!s.anchored && !s.aground && !h.man && h.mode !== 'luff' && rigged && Math.abs(twa) < 58 && s.u < 1) {
-    const way = wrap(target - s.hdg), turn = Math.abs(way) > 8 ? Math.sign(way) : (twa >= 0 ? -1 : 1);
-    s.hdg = norm(s.hdg + turn * 4 * dt); s.r = turn * 4 * D2R; s.u = Math.max(s.u, 0);
+  let Ncrew = 0;
+  if (!s.anchored && !s.aground && rigged && au < 1.5 && Math.abs(s.rudder) > 0.05) {
+    const k = (s.sails.jib || s.sails.stay) ? 1 : 0.4;
+    Ncrew = s.rudder * (h.man ? 18000 : 12000) * k * clamp(V / 6 + 0.25, 0.25, 1.4) * clamp(1 - au / 1.5, 0, 1);
   }
+
+  // Крен: момент парусности против восстанавливающего момента
+  const Iroll = mass * 7.0;
+  const Kroll = Math.max(1, mass * 9.81 * GM);
+  const Broll = 0.55 * Math.sqrt(Iroll * Kroll);
+  const heelMoment = side * lat * CE_HEIGHT;
+  s.heelR ||= 0;
+  s.heelR += (heelMoment - Kroll * Math.sin(heelRad) - Broll * s.heelR) / Iroll * dt;
+  s.heel += (s.heelR / D2R) * dt;
+  if (s.heel > 55) { s.heel = 55; if (s.heelR > 0) s.heelR = 0; }
+  if (s.heel < -55) { s.heel = -55; if (s.heelR < 0) s.heelR = 0; }
+
+  const mu = mass * 1.10, mv = mass * 1.55, Iz = mass * (LOA * 0.24) ** 2;
+  const X = drive - res + Xr;
+  const Y = -side * lat + Yh + Yr;
+  const N = Nr + Ndamp + Nweather + Ncrew;
+
+  if (s.anchored) {
+    s.u = 0; s.lee = 0;
+    const rs = clamp(wrap(w.dir - s.hdg) / 90, -1, 1) * 0.025;
+    s.r += (rs - s.r) * (1 - Math.exp(-dt / 2));
+    s.hdg = norm(s.hdg + s.r / D2R * dt);
+  } else if (s.aground) {
+    s.u = 0; s.lee = 0; s.r = 0;
+  } else {
+    // Связанные координаты: кориолисовы члены сохраняют инерцию скорости в воде
+    s.u += (X / mu + s.lee * s.r) * dt;
+    s.lee += (Y / mv - s.u * s.r) * dt;
+    s.r += (N / Iz) * dt;
+    s.u = clamp(s.u, -2, 8); s.lee = clamp(s.lee, -3, 3); s.r = clamp(s.r, -0.25, 0.25);
+    s.hdg = norm(s.hdg + s.r / D2R * dt);
+  }
+
   if (h.man) {
     h.man.t += dt;
     if (Math.abs(wrap(h.man.target - s.hdg)) < 9) {
       if (flag('turned', 900)) report(by('michman'), h.man.kind === 'tack' ? (h.man.clean ? 'Чисто повернули оверштаг!' : 'Повернули оверштаг.') : 'Через фордевинд повернули!');
       h.man = null;
-    } else if (h.man.t > 120) {
+    } else if (h.man.t > 180) {
       report(by('michman'), 'Не прошли носом, кутер увалился назад! Наберём ход и повторим.', 1);
       h.man = null; if (h.mode === 'course') h.course = norm(w.dir + (wrap(w.dir - s.hdg) >= 0 ? -1 : 1) * 85);
     }
   }
   // снос течением: течение Невы гонит воду на вест
+  const hd2 = s.hdg * D2R, fx2 = Math.sin(hd2), fz2 = -Math.cos(hd2), sx2 = Math.cos(hd2), sz2 = Math.sin(hd2);
   const cur = s.anchored || s.aground ? 0 : 0.08;
-  const vx = fx * s.u + sx * s.lee - cur, vz = fz * s.u + sz * s.lee;
+  const vx = fx2 * s.u + sx2 * s.lee - cur, vz = fz2 * s.u + sz2 * s.lee;
   const nx = s.x + vx * dt, nz = s.z + vz * dt;
   if (!s.anchored && !s.aground) {
     if (depth(nx, nz) < 2.6) {
       const hit = Math.hypot(s.u, s.lee), dmg = 2 + hit * 5;
       G.hull.v = clamp(G.hull.v - dmg); s.water = clamp(s.water + hit * 4);
-      s.u = 0; s.lee = 0; s.aground = true; S.groundDmg = dmg;
+      s.u = 0; s.lee = 0; s.r = 0; s.aground = true; S.groundDmg = dmg;
       S.helm.mode = 'course'; S.helm.course = s.hdg; S.helm.man = null;
       report(by('michman'), 'Сели на мель! Прикажите квартирмейстеру завести верп.', 2); navLog('Сели на мель.');
       SHOALS.forEach(h => { if (dist(s, h) < h.r * 1.3 && !S.marks.includes(h.name)) S.marks.push(h.name); });
@@ -568,7 +621,7 @@ function physics(dt) {
   }
   // счисление: по компасу и лагу, без дрейфа и течения — оттого ошибается; ночью заметно хуже
   if (!s.anchored && !s.aground && s.u > 0.1) {
-    S.pos.x += fx * s.u * dt; S.pos.z += fz * s.u * dt;
+    S.pos.x += fx2 * s.u * dt; S.pos.z += fz2 * s.u * dt;
     const nv = by('navigator');
     S.err = Math.min(6000, S.err + s.u * dt * (0.015 + (100 - C.eff(nv, 'nav')) * 0.0006) * (1 + darkness() * 0.9));
   } else if (s.anchored && S.port) { S.pos = { x: s.x, z: s.z }; S.err = 0; }
