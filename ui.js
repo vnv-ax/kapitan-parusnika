@@ -76,7 +76,7 @@ function addressees() {
       cmd('Я выйду наверх сам', onDeck, 'на палубу личное участие'), cmd('Подать мне вина', V.captainDrinks, 'чарка капитану'),
       cmd('Как устроено судно', () => open('ship'), 'кутер катер постбот ластка палуба'), cmd('Настройки графики', () => open('opt'), 'телефон качество'),
       ...['michman', 'navigator', 'bosun', 'mate', 'helm', 'carpenter', 'sailmaker', 'cook', 'clerk', 'cadet', 'boy', 'sailor'].map(r => cmd(`Позвать ко мне: ${ROLES[r].post}`, () => V.audience(r), 'приём каюта поговорить принять')),
-      cmd('Вид с кормы', () => gfx.setView('aft')), cmd('Вид с борта', () => gfx.setView('side')), cmd('Вид с бушприта', () => gfx.setView('bow')), cmd('Вид с высоты', () => gfx.setView('top')), cmd('Вид со шканцев (глазами капитана)', () => gfx.setView('deck'), 'первое лицо')]]
+      cmd('Вид с кормы', () => gfx.setView('aft')), cmd('Вид с борта', () => gfx.setView('side')), cmd('Вид с бушприта', () => gfx.setView('bow')), cmd('Вид с высоты', () => gfx.setView('top')), cmd('Осмотреть палубу', () => gfx.setView('above')), cmd('Осмотреть паруса', () => gfx.setView('sails')), cmd('Смотреть на море', () => gfx.setView('sea'), 'с подветренного борта'), cmd('Вид со шканцев (глазами капитана)', () => gfx.setView('deck'), 'первое лицо')]]
   ];
   return list.map(([title, role, cmds]) => {
     const p = role && G.byRole(role)[0];
@@ -1094,6 +1094,12 @@ function options(page) {
   row('Облака', [[0, 'Выкл'], [1, 'Вкл']], o.clouds, v => custom('clouds', v));
   row('Лес на берегу', [[1500, 'Редкий'], [4500, 'Средний'], [11000, 'Густой']], o.trees, v => custom('trees', v));
   page.append(el('p', '', qLevel > 0 || qDyn < 0.995 ? `Автоподбор: качество снижено (ступень ${qLevel + 1} из ${qLevels.length}, разрешение ${Math.round(qDyn * 100)}%), чтобы кадры шли ровно.` : 'Автоподбор: если кадры перестанут поспевать, качество и разрешение сами понизятся, а потом осторожно вернутся.'));
+  row('Тени на судне', [[0, 'Выкл'], [1024, 'Вкл'], [2048, 'Чёткие']], o.shadow, v => custom('shadow', v));
+  row('Отражение в воде', [[0, 'Выкл'], [512, 'Вкл']], o.mirror, v => custom('mirror', v));
+  const gpu = el('div', 'row'); gpu.append(el('span', '', 'WebGPU (проба)'));
+  for (const [v, t] of [[false, 'Выкл'], [true, 'Вкл']]) { const b = el('button', v === !!cfg.webgpu ? 'act on' : 'act', t); b.onclick = () => { cfg.webgpu = v; store(CFG, cfg); if (running) store(SAVE, S); location.reload(); }; gpu.append(b); }
+  page.append(gpu);
+  page.append(el('p', '', `Сейчас рисует Babylon.js через ${gfx.backend}.` + (gfx.fallback ? ' WebGPU не поднялся — остались на WebGL 2.' : '')));
   row('Шум ветра и волн', [[false, 'Выкл'], [true, 'Вкл']], cfg.sound, v => { cfg.sound = v; sound(); });
   row('Крупный текст', [[false, 'Нет'], [true, 'Да']], cfg.big, v => { cfg.big = v; document.body.classList.toggle('big', v); });
   page.append(el('h2', '', 'Игра'));
@@ -1223,14 +1229,14 @@ function qualityLadder() {
   const cap = s => ({
     ...base, ...s,
     sky: base.sky.map((v, i) => Math.min(v, s.sky[i])),
-    water: Math.min(base.water, s.water), trees: Math.min(base.trees, s.trees), traffic: Math.min(base.traffic, s.traffic),
+    water: Math.min(base.water, s.water), trees: Math.min(base.trees, s.trees), shadow: Math.min(base.shadow, s.shadow), mirror: Math.min(base.mirror, s.mirror), spray: Math.min(base.spray, s.spray), traffic: Math.min(base.traffic, s.traffic),
     ripple: Math.min(base.ripple, s.ripple), clouds: Math.min(base.clouds, s.clouds)
   });
   const L = [base,
-    cap({ px: 0.9, sky: [320, 160, 12, 5], water: 140, trees: 4000, traffic: 3000, ripple: 0, clouds: 0, aa: false }),
-    cap({ px: 0.78, sky: [256, 128, 10, 4], water: 130, trees: 3000, traffic: 2500, ripple: 0, clouds: 0, aa: false }),
-    cap({ px: 0.66, sky: [192, 96, 8, 4], water: 110, trees: 1500, traffic: 900, ripple: 0, clouds: 0, aa: false }),
-    cap({ px: 0.5, sky: [160, 80, 6, 3], water: 80, trees: 800, traffic: 600, ripple: 0, clouds: 0, aa: false })];
+    cap({ px: 0.9, sky: [320, 160, 12, 5], water: 140, trees: 4000, shadow: 1024, mirror: 0, spray: 0.5, traffic: 3000, ripple: 0, clouds: 0, aa: false }),
+    cap({ px: 0.78, sky: [256, 128, 10, 4], water: 130, trees: 3000, shadow: 0, mirror: 0, spray: 0, traffic: 2500, ripple: 0, clouds: 0, aa: false }),
+    cap({ px: 0.66, sky: [192, 96, 8, 4], water: 110, trees: 1500, shadow: 0, mirror: 0, spray: 0, traffic: 900, ripple: 0, clouds: 0, aa: false }),
+    cap({ px: 0.5, sky: [160, 80, 6, 3], water: 80, trees: 800, shadow: 0, mirror: 0, spray: 0, traffic: 600, ripple: 0, clouds: 0, aa: false })];
   return L.filter((o, i) => i === 0 || JSON.stringify(o) !== JSON.stringify(L[i - 1]));
 }
 function qResetWindow(warm) { qWarm = warm; qWin = 0; qSum = 0; qN = 0; qSlow = 0; qRaf.length = 0; }
@@ -1321,9 +1327,9 @@ function intro(fresh) {
   $('cont').onclick = () => start(saved);
 }
 
-function main() {
+async function main() {
   document.body.classList.toggle('big', cfg.big);
-  try { gfx = createGfx($('sea'), gfxOpt()); }
+  try { gfx = await createGfx($('sea'), { ...gfxOpt(), webgpu: cfg.webgpu || new URLSearchParams(location.search).has('webgpu') }); }
   catch (e) { $('fail').hidden = false; $('fail').textContent = 'Не удалось запустить 3D: ' + e.message; throw e; }
   window.__gfx = gfx; window.__G = G; window.__E = E; window.__V = V;
   // дизайн-режим портретов: палитры живые — правьте цвета и зовите redraw()
@@ -1331,7 +1337,7 @@ function main() {
   window.__tune = () => ({ level: qLevel, dyn: qDyn, levels: qLevels.length, fps: gfx.fps, opt: qLevels[qLevel] });
   resetQuality();
   G.onReport(r => say(r.who, r.text, r.level >= 2 ? 'alarm' : ''));
-  $('sea').addEventListener('seatap', () => { input.blur(); sug.hidden = true; });
+  gfx.canvas.addEventListener('seatap', () => { input.blur(); sug.hidden = true; });
   $('page').addEventListener('scroll', hideTip, { passive: true });
   // клавиатура телефона не должна закрывать строку
   const vv = window.visualViewport;

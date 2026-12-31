@@ -1,9 +1,9 @@
 // Фигурки экипажа на палубе: процедурные, по описи одежды моряков 1765 года.
 // Каждая фигура привязана к конкретному человеку (p): стоит на посту, ходит по палубе,
 // спит наяву (притомился), лезет по вантам и работает с парусами на реях.
-import * as THREE from 'three';
+import { TransformNode } from './vendor/babylon.js';
 import { onDeck, watchNow, watchStations } from './crew.js';
-import { looks, BUCKLE } from './looks.js';
+import { createSailorFactory } from './render/crew-model.js';
 
 // Палитры живут в looks.js — их же читает portraits.js, поэтому цвет кожи, волос и шапки
 // на фигурке и на портрете один и тот же. Отсюда re-export для прежних имён.
@@ -14,58 +14,6 @@ const wrapA = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) 
 const clamp45 = v => Math.max(0, Math.min(42, v));
 // Синий — самая дорогая краска эпохи: на матросах её нет, только выцветшая сермяга.
 // Яркие тона (синий, пурпур, зелёный) — привилегия офицеров.
-
-// ---------- материалы (кэш по цвету) ----------
-const matCache = new Map();
-const mat = c => { if (!matCache.has(c)) matCache.set(c, new THREE.MeshLambertMaterial({ color: c })); return matCache.get(c); };
-const stripeTexCache = new Map();
-function stripedMat(light, dark) {
-  const key = light + dark;
-  if (!stripeTexCache.has(key)) {
-    const cv = document.createElement('canvas'); cv.width = cv.height = 32;
-    const x = cv.getContext('2d'); x.fillStyle = light; x.fillRect(0, 0, 32, 32);
-    x.fillStyle = dark; for (let i = 0; i < 32; i += 8) x.fillRect(i, 0, 4, 32);
-    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    stripeTexCache.set(key, new THREE.MeshLambertMaterial({ map: t }));
-  }
-  return stripeTexCache.get(key);
-}
-const meshBase = (geo, material) => new THREE.Mesh(geo, typeof material === 'string' ? mat(material) : material);
-
-// ---------- геометрия (общая на всех) ----------
-const G = {
-  // торс латанием: фалда, талия, грудь, плечи — силуэт вместо болванки-цилиндра
-  torso: new THREE.LatheGeometry([[0.235, -0.03], [0.215, 0.06], [0.19, 0.18], [0.21, 0.30], [0.195, 0.42], [0.105, 0.485], [0.06, 0.485]].map(p => new THREE.Vector2(p[0], p[1])), 9),
-  ear: new THREE.SphereGeometry(0.031, 5, 4),
-  button: new THREE.SphereGeometry(0.02, 6, 4),
-  belt: new THREE.TorusGeometry(0.205, 0.016, 5, 9),
-  buckle: new THREE.BoxGeometry(0.05, 0.032, 0.014),
-  epa: new THREE.CylinderGeometry(0.048, 0.048, 0.09, 7),
-  skirt: new THREE.CylinderGeometry(0.215, 0.235, 0.40, 8, 1, true),
-  neck: new THREE.CylinderGeometry(0.055, 0.065, 0.07, 6),
-  head: new THREE.SphereGeometry(0.105, 8, 6),
-  hair: new THREE.SphereGeometry(0.112, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.55),
-  beard: new THREE.SphereGeometry(0.075, 6, 4, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.4),
-  tresh: new THREE.CylinderGeometry(0.20, 0.17, 0.085, 3),
-  knit: new THREE.SphereGeometry(0.118, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.5),
-  arm: new THREE.CylinderGeometry(0.042, 0.06, 0.30, 6),
-  cuff: new THREE.CylinderGeometry(0.068, 0.068, 0.07, 6),
-  hand: new THREE.SphereGeometry(0.042, 6, 5),
-  shoulder: new THREE.SphereGeometry(0.062, 6, 5),
-  thigh: new THREE.CylinderGeometry(0.078, 0.068, 0.42, 6),
-  shin: new THREE.CylinderGeometry(0.066, 0.05, 0.40, 6),
-  bootTop: new THREE.CylinderGeometry(0.068, 0.062, 0.18, 6),
-  foot: new THREE.BoxGeometry(0.09, 0.065, 0.25),
-  shoe: new THREE.BoxGeometry(0.085, 0.055, 0.22),
-  tie: new THREE.BoxGeometry(0.075, 0.10, 0.03),
-  kerchief: new THREE.TorusGeometry(0.072, 0.026, 5, 8),
-  buckle: new THREE.BoxGeometry(0.04, 0.025, 0.012),
-  front: new THREE.BoxGeometry(0.115, 0.24, 0.018),
-  nose: new THREE.ConeGeometry(0.019, 0.048, 4),
-  collar: new THREE.TorusGeometry(0.068, 0.02, 5, 8),
-  brim: new THREE.TorusGeometry(0.118, 0.022, 5, 10),
-};
-function mesh(geo, color) { return new THREE.Mesh(geo, mat(color)); }
 
 // ---------- позы (радианы; armX — вперёд/назад, legX — от бедра) ----------
 export const POSES = {
@@ -117,86 +65,23 @@ const WORK = {
   sail_top:    { kind: 'vanty', to: 'top', y: 21.0, men: 3 },
   sail_stay:   { kind: 'haul', x: 0.35, z: 2.4, men: 2 },
   sail_jib:    { kind: 'haul', x: 0.55, z: 6.0, men: 2 },
+  anchor:      { kind: 'haul', x: 0.7, z: 7.4, men: 4, dz: 1.0 },
+  kedge:       { kind: 'haul', x: -1.1, z: -10.2, men: 4, dz: 1.0 },
+  load:        { kind: 'haul', x: -1.2, z: -3.6, men: 4, dz: 1.1 },
+  unload:      { kind: 'haul', x: -1.2, z: -3.6, men: 4, dz: 1.1 },
+  stores:      { kind: 'haul', x: -1.2, z: 1.2, men: 3, dz: 1.0 },
+  pump:        { kind: 'pump', x: 0, z: -3.4, men: 2 },
+  rep_hull:    { kind: 'repair', x: 1.6, z: 0.6, men: 2 },
+  rep_spars:   { kind: 'repair', x: 0.7, z: 0.4, men: 2 },
+  rep_standing:{ kind: 'repair', x: 1.9, z: -1.8, men: 2 },
+  rep_running: { kind: 'repair', x: -1.9, z: -1.2, men: 2 },
+  rep_sails:   { kind: 'repair', x: 0.6, z: 3.2, men: 2 },
+  rep_anchors: { kind: 'repair', x: 0.9, z: 7.2, men: 2 },
+  rep_pump:    { kind: 'repair', x: 0.4, z: -3.4, men: 2 },
+  rep_boat:    { kind: 'repair', x: -1.4, z: 2.6, men: 2 },
 };
-
-// ---------- одна фигурка ----------
-export function buildSailor(p) {
-  // Все приметы — из того же looks(p), что читает portraits.js: фигурка и портрет не расходятся.
-  const L = looks(p);
-  const { officer, skin, hairCol, coat, lining, shirt, trousers, stock, leather, boots, hasTie, hasKerchief, hasBeard, hasVest, canifas, canifasLight, canifasDark, scale, headwear, headCol, headCol2, hatTilt, tieCol, kerchiefCol, bald, phase, spd } = L;
-  const coatM = canifas ? stripedMat(canifasLight, canifasDark) : mat(coat);
-
-  const root = new THREE.Group(); root.rotation.order = 'YXZ';
-  const body = new THREE.Group(); root.add(body);
-  body.scale.setScalar(scale);
-
-  // ---- ноги ----
-  const hipY = 0.92;
-  const hips = new THREE.Group(); hips.position.y = hipY; body.add(hips);
-  function leg(side) {
-    const g = new THREE.Group(); g.position.set(side * 0.115, 0, 0); hips.add(g);
-    const thigh = mesh(G.thigh, trousers); thigh.position.y = -0.21; g.add(thigh);
-    const knee = new THREE.Group(); knee.position.y = -0.42; g.add(knee);
-    const shin = mesh(G.shin, boots ? trousers : stock); shin.position.y = -0.20; knee.add(shin);
-    if (boots) {
-      const bt = mesh(G.bootTop, leather); bt.position.y = -0.30; knee.add(bt);
-      const foot = mesh(G.foot, leather); foot.position.set(0, -0.47, 0.07); knee.add(foot);
-    } else {
-      const shoe = mesh(G.shoe, leather); shoe.position.set(0, -0.44, 0.06); knee.add(shoe);
-      const b = mesh(G.buckle, BUCKLE); b.position.set(0, -0.42, 0.185); knee.add(b);
-    }
-    return { g, knee };
-  }
-  const legL = leg(-1), legR = leg(1);
-
-  // ---- торс ----
-  const torso = new THREE.Group(); torso.position.y = 0.0; hips.add(torso);
-  const bodyMesh = meshBase(G.torso, coatM); bodyMesh.position.y = 0; torso.add(bodyMesh);
-  const skirt = meshBase(G.skirt, coatM); skirt.position.y = -0.17; torso.add(skirt);
-  if (hasVest) { const f = mesh(G.front, officer ? '#e8e3d3' : shirt); f.position.set(0, 0.24, 0.185); torso.add(f); }
-  // ремень с пряжкой; офицеру — золотые пуговицы и эполеты
-  const belt = mesh(G.belt, leather); belt.rotation.x = Math.PI / 2; belt.position.y = 0.16; torso.add(belt);
-  const bkl = mesh(G.buckle, BUCKLE); bkl.position.set(0, 0.16, 0.202); torso.add(bkl);
-  if (officer) {
-    for (const y of [0.40, 0.31, 0.22]) { const b = mesh(G.button, '#d8b74a'); b.position.set(0, y, 0.2); torso.add(b); }
-    for (const s of [-1, 1]) { const ep = mesh(G.epa, '#d8b74a'); ep.rotation.z = Math.PI / 2; ep.position.set(s * 0.185, 0.465, 0); torso.add(ep); }
-  }
-  const collar = mesh(G.collar, lining); collar.rotation.x = Math.PI / 2; collar.position.y = 0.49; torso.add(collar);
-  const neck = mesh(G.neck, skin); neck.position.y = 0.525; torso.add(neck);
-  const headG = new THREE.Group(); headG.position.y = 0.58; torso.add(headG);
-  const head = mesh(G.head, skin); head.scale.set(0.92, 1.12, 0.95); head.position.y = 0.09; headG.add(head);
-  for (const s of [-1, 1]) { const ear = mesh(G.ear, skin); ear.position.set(s * 0.092, 0.09, 0); headG.add(ear); }
-  const nose = mesh(G.nose, skin); nose.rotation.x = Math.PI / 2; nose.position.set(0, 0.085, 0.092); headG.add(nose);
-  if (!bald) { const hair = mesh(G.hair, hairCol); hair.position.set(0, 0.105, -0.012); headG.add(hair); }
-  if (hasBeard) { const bd = mesh(G.beard, hairCol); bd.position.set(0, 0.045, 0.035); headG.add(bd); }
-  // шапка, платок или треух — по тому же жребию, что и на портрете
-  if (headwear === 'knit') {
-    const kh = mesh(G.knit, headCol); kh.position.y = 0.135; headG.add(kh);
-    const brim = mesh(G.brim, headCol2); brim.rotation.x = Math.PI / 2; brim.position.y = 0.135; headG.add(brim);
-  } else if (headwear === 'kerchief') {
-    const kh = mesh(G.knit, headCol); kh.position.y = 0.132; kh.scale.setScalar(1.03); headG.add(kh);
-    const knot = mesh(G.ear, headCol); knot.position.set(0.11, 0.09, -0.02); headG.add(knot);
-  } else {
-    const th = mesh(G.tresh, headCol); th.position.set(0, 0.185, -0.01); th.rotation.y = hatTilt; headG.add(th);
-  }
-  if (hasTie) { const tie = mesh(G.tie, tieCol); tie.position.set(0, 0.47, 0.10); tie.rotation.x = -0.18; torso.add(tie); }
-  if (hasKerchief) { const kf = mesh(G.kerchief, kerchiefCol); kf.rotation.x = Math.PI / 2; kf.position.y = 0.505; torso.add(kf); }
-
-  // ---- руки ----
-  function arm(side) {
-    const g = new THREE.Group(); g.position.set(side * 0.225, 0.445, 0); torso.add(g);
-    const sh = meshBase(G.shoulder, coatM); sh.position.y = 0; g.add(sh);
-    const upper = meshBase(G.arm, coatM); upper.position.y = -0.15; g.add(upper);
-    const elbow = new THREE.Group(); elbow.position.y = -0.30; g.add(elbow);
-    const fore = meshBase(G.arm, coatM); fore.position.y = -0.15; elbow.add(fore);
-    const cuff = mesh(G.cuff, lining); cuff.position.y = -0.265; elbow.add(cuff);
-    const hand = mesh(G.hand, skin); hand.position.y = -0.315; elbow.add(hand);
-    return { g, elbow };
-  }
-  const armL = arm(-1), armR = arm(1);
-
-  return { root, body, hips, torso, headG, legs: [legL, legR], arms: [armL, armR], scale, phase, spd };
-}
+// помпа — не «задача с таймером», а состояние S.pumping
+const activeJobs = S => S.pumping ? [...S.jobs, { id: 'pump' }] : S.jobs;
 
 // ---------- анимация ----------
 function poseTgt(f, mode, time) {
@@ -236,6 +121,20 @@ function poseTgt(f, mode, time) {
       lean: -0.1 + sw * 0.06, sit: 0, sway: 0, headY: 0, hipX: 0
     };
   }
+  if (mode === 'pump') { // качают коромысло вдвоём, в противофазе
+    const sw = Math.sin(t * 3.2 + (f.workSlotSide || 0));
+    return {
+      armLx: -1.05 + sw * 0.55, armRx: -1.05 + sw * 0.55, armLz: -0.05, armRz: 0.05, elL: -0.35, elR: -0.35,
+      legLx: -0.2, legRx: 0.22, kneeL: 0.3 + sw * 0.15, kneeR: 0.3 + sw * 0.15, lean: 0.22 - sw * 0.18, sit: 0.12, sway: 0, headY: 0, hipX: 0
+    };
+  }
+  if (mode === 'repair') { // на колене, стучит мушкелем
+    const hit = Math.pow(Math.max(0, Math.sin(t * 5.2)), 3);
+    return {
+      armLx: -0.85, armRx: -0.7 - hit * 0.9, armLz: -0.18, armRz: 0.18, elL: -0.7, elR: -1.0 + hit * 0.7,
+      legLx: -1.35, legRx: 0.15, kneeL: 1.45, kneeR: 1.6, lean: 0.42, sit: 0.85, sway: 0, headY: 0.15 * Math.sin(t), hipX: 0
+    };
+  }
   // idle: базовая поза + заминки раз в ~6 с, переминание, дыхание, повороты головы
   const p = POSES[f.poseName] || POSES.stand;
   const tgt = { ...p };
@@ -262,12 +161,16 @@ function poseTgt(f, mode, time) {
 }
 
 // ---------- график экипажа ----------
-export function createCrewGfx(ship, getDeckY, getBoomY = () => 0) {
-  const group = new THREE.Group(); group.name = 'crew'; ship.add(group);
+export function createCrewGfx(scene, ship, getDeckY, getBoomY = () => 0, hooks = {}) {
+  const group = new TransformNode('crew', scene); group.parent = ship;
+  const buildSailor = createSailorFactory(scene);
   const figs = new Map(); // id -> фигура
   let lastKey = '';
 
-  function remove(id) { const f = figs.get(id); if (f) { group.remove(f.root); figs.delete(id); } }
+  function remove(id) {
+    const f = figs.get(id); if (!f) return;
+    f.meshes.forEach(m => hooks.remove?.(m)); f.root.dispose(); figs.delete(id);
+  }
 
   function newFig(p) {
     const f = buildSailor(p);
@@ -280,7 +183,8 @@ export function createCrewGfx(ship, getDeckY, getBoomY = () => 0) {
     f.leaving = false;
     f.ang = { ...POSES.stand, sway: 0, headY: 0, hipX: 0 };
     f.root.position.set(f.x, f.y, f.z);
-    figs.set(p.id, f); group.add(f.root);
+    figs.set(p.id, f); f.root.parent = group;
+    f.meshes.forEach(m => hooks.add?.(m));
     return f;
   }
 
@@ -313,8 +217,13 @@ export function createCrewGfx(ship, getDeckY, getBoomY = () => 0) {
         slotX: def.to === 'yard' ? -2.4 + slot * 1.55 : [0, -0.65, 0.65][slot % 3],
         slotZ: def.to === 'yard' ? 0.2 : -1.95
       };
+    } else if (def.kind === 'pump') {
+      const side = slot % 2 ? 1 : -1;
+      f.workDef = { ...def, slot, x: side * 0.75, z: def.z, face: -side * Math.PI / 2 };
+    } else if (def.kind === 'repair') {
+      f.workDef = { ...def, slot, x: def.x, z: def.z + slot * 0.9, face: def.x > 0 ? 1.57 : -1.57 };
     } else {
-      f.workDef = { ...def, slot, x: def.x + slot * 0.55 - 0.27 };
+      f.workDef = { ...def, slot, x: def.x + (def.dz ? (slot % 2) * 0.7 : slot * 0.55 - 0.27), z: def.z - (def.dz ? Math.floor(slot / 2) * def.dz : 0) };
     }
   }
 
@@ -335,7 +244,7 @@ export function createCrewGfx(ship, getDeckY, getBoomY = () => 0) {
     if (!S.allHandsOn && !S.watchOk && on.length > 14) {
       const keep = new Set(on.filter(p => posts.has(p.id)).map(p => p.id));
       // партии на работах — тоже на палубе, их не выкидывать
-      for (const j of S.jobs) if (WORK[j.id]) for (const id of (j.team || [])) keep.add(id);
+      for (const j of activeJobs(S)) if (WORK[j.id]) for (const id of (j.team || [])) keep.add(id);
       for (const p of on) { if (keep.size >= 14) break; keep.add(p.id); }
       on = on.filter(p => keep.has(p.id));
     }
@@ -354,7 +263,7 @@ export function createCrewGfx(ship, getDeckY, getBoomY = () => 0) {
 
     // партии на работы с парусами: сперва взятые в партию (team), потом добор
     const workAssign = new Map(); // id -> { def, slot, key }
-    for (const j of S.jobs) {
+    for (const j of activeJobs(S)) {
       const def = WORK[j.id]; if (!def) continue;
       const picked = [], seen = new Set();
       for (const id of (j.team || [])) {
@@ -389,7 +298,7 @@ export function createCrewGfx(ship, getDeckY, getBoomY = () => 0) {
   function keyOf(S) {
     const on = S.crew.filter(p => onDeck(S, p) && !p.over);
     const ids = on.map(p => p.id).join(',');
-    const jobs = S.jobs.filter(j => WORK[j.id]).map(j => j.id + ':' + (j.team ? j.team.join('+') : '')).join(',');
+    const jobs = activeJobs(S).filter(j => WORK[j.id]).map(j => j.id + ':' + (j.team ? j.team.join('+') : '')).join(',');
     return [watchNow(S.t), S.watchOk ? 1 : 0, S.allHandsOn ? 1 : 0, jobs, ids].join('|');
   }
 
@@ -409,6 +318,9 @@ export function createCrewGfx(ship, getDeckY, getBoomY = () => 0) {
 
   function workStep(f, dt, S) {
     const w = f.workDef;
+    if (w.kind === 'pump' || w.kind === 'repair') {
+      return stepToward(f, w.x, w.z, dt, w.face) ? w.kind : 'walk';
+    }
     if (w.kind === 'haul') {
       const arrived = stepToward(f, w.x, w.z, dt, 0);
       return arrived ? 'haul' : 'walk';
@@ -459,7 +371,7 @@ export function createCrewGfx(ship, getDeckY, getBoomY = () => 0) {
     const key = keyOf(S);
     if (key !== lastKey) { lastKey = key; assign(S); }
     const vis = !!(S.ship && S.ship.x !== undefined);
-    group.visible = vis;
+    group.setEnabled(vis);
     if (!vis) return;
 
     for (const [id, f] of [...figs]) {
@@ -471,7 +383,7 @@ export function createCrewGfx(ship, getDeckY, getBoomY = () => 0) {
         mode = 'walk';
       } else if (f.workDef) {
         mode = workStep(f, dt, S);
-        if (mode === 'walk' || mode === 'haul') f.y = getDeckY(f.x, f.z);
+        if (mode === 'walk' || mode === 'haul' || mode === 'pump' || mode === 'repair') f.y = getDeckY(f.x, f.z);
       } else if (f.goal) {
         const arrived = stepToward(f, f.goal.x, f.goal.z, dt, f.goal.face);
         f.y = getDeckY(f.x, f.z);

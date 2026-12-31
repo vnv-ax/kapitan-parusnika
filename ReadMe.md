@@ -480,7 +480,7 @@
 
 ## 10. Визуальная составляющая и техническая реализация
 
-Визуально игра использует трёхмерную сцену на базе Three.js.
+Визуально игра использует трёхмерную сцену на базе Babylon.js.
 
 Корабли представлены моделями формата GLB. В репозитории присутствуют модели различных исторических парусных судов.
 
@@ -567,3 +567,22 @@
 Морской устав, нормы снабжения, корабельные должности и дисциплинарные процедуры не просто создают атмосферу. Они определяют доступные действия и последствия решений.
 
 Это значительно сильнее, чем обычная игра, в которой исторический период используется только как декорация.
+
+## Графическая подсистема (Babylon.js)
+
+Симуляция (`sim.js`, `service.js`, `events.js`, `world.js`) от отрисовки не зависит. Единственная граница — `render/snapshot.js`.
+
+| Файл | Подсистема |
+|---|---|
+| `gfx.js` | фасад для интерфейса: `frame`, `setView`, `setTraffic`, `setQuality` |
+| `render/engine.js` | RenderEngine: WebGL 2, WebGPU по желанию, разрешение |
+| `render/lighting.js` | LightingSystem: солнце, луна, туман, тени, фонарь |
+| `render/weather.js` | WeatherRenderer: небо, облака, звёзды, дождь |
+| `render/searenderer.js` | SeaRenderer: волны (высоты из `sea.js`), пена, след, брызги, отражение |
+| `render/ship.js`, `render/sails.js` | ShipRenderer и SailRenderer |
+| `sailors.js`, `render/crew-model.js` | CrewRenderer: поведение фигурок и их геометрия |
+| `render/environment.js` | EnvironmentRenderer: берега, лес, постройки, другие суда |
+| `render/camera.js` | CameraController |
+
+Babylon.js 9.40.0 (Apache 2.0) лежит в `vendor/`; пересборка описана в `tools/README.md`.
+WebGPU включается в настройках или параметром `?webgpu`; переводчики шейдеров он берёт с CDN Babylon.js.
