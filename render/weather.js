@@ -70,10 +70,9 @@ void main(){
   if(nvis>0.001 && d.y>-0.05){
     vec2 sp=vec2(atan(d.z,d.x), asin(clamp(d.y,-1.0,1.0)));
     float fade=smoothstep(-0.03,0.18,d.y);
-    float milky=fbm(vec2(sp.x*2.2,sp.y*4.0)+3.0)*exp(-pow(abs(sp.y-0.35*sin(sp.x*1.4+0.6))*1.9,2.0));
     vec3 stars=starLayer(sp,90.0,0.992,0.010,0.18)*1.5+starLayer(sp,150.0,0.986,0.006,0.28)
       +starLayer(sp,240.0,0.983,0.0035,0.35)*0.72+starLayer(sp,360.0,0.989,0.0020,0.22)*0.55;
-    c+=(stars+vec3(0.6,0.66,0.9)*milky*0.15)*nvis*fade;
+    c+=stars*nvis*fade;
   }
   vec3 md=normalize(moonDir);
   float moonAbove=smoothstep(-0.08,0.04,md.y);

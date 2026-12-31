@@ -87,13 +87,13 @@ function trim(d) {
   S.ship.trim = d === null ? 0 : Math.max(-20, Math.min(50, S.ship.trim + d));
   G.report(G.by('bosun'), d === null ? 'Есть, шкоты по ветру.' : d < 0 ? 'Выбрали шкоты.' : 'Потравили шкоты.');
 }
-function speed(k) {
+function speed(k, quiet = false) {
   S.scale = k; S.waitTo = null; timeInd();
-  G.report(G.by('michman'), k === 1 ? 'Есть, ваше благородие.' : 'Есть! О важном доложу.');
+  if (!quiet) G.report(G.by('michman'), k === 1 ? 'Есть, ваше благородие.' : 'Есть! О важном доложу.');
 }
 function speedStep(d) {
   const i = SPEEDS.findIndex(([k]) => k >= S.scale);
-  speed(SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, (i < 0 ? 0 : i) + d))][0]);
+  speed(SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, (i < 0 ? 0 : i) + d))][0], true);
 }
 function timeInd() {
   const el = $('timeInd');
