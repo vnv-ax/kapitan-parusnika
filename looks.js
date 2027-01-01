@@ -79,9 +79,16 @@ export function looks(p) {
   const brow = r() < 0.34;
 
   const phase = r() * 6.28, spd = between(r, 0.85, 1.3);
+  // новые приметы — в конце вытяжки, чтобы прежние броски и палитры не сдвинулись
+  const build = boy ? 0.25 : cadet ? 0.4 : between(r, 0.1, 1);         // 0 — худой, 1 — плотный
+  const stoop = !officer && !boy && r() < 0.25 ? between(r, 0.04, 0.1) : 0; // сутулость, рад
+  const gait = r();                                                     // характер походки 0…1
+  const handedness = r() < 0.8 ? 1 : -1;                                // 1 — правша
+  const faceScale = boy || cadet ? 1.03 : between(r, 0.93, 1.07);       // ширина лица/головы
   return {
     senior, officer, boy, cadet, age, southern, grey, skin, hairCol, coat, lining, shirt, trousers, stock, leather, boots,
     knithat, hasTie, hasKerchief, hasBeard, hasVest, canifas, canifasLight, canifasDark, scale,
-    headwear, headCol, headCol2, hatTilt, tieCol, kerchiefCol, veteran, bald, whisk, moustache, patch, scar, wide, brow, phase, spd
+    headwear, headCol, headCol2, hatTilt, tieCol, kerchiefCol, veteran, bald, whisk, moustache, patch, scar, wide, brow, phase, spd,
+    build, stoop, gait, handedness, faceScale
   };
 }

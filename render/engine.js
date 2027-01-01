@@ -32,18 +32,16 @@ export async function createRenderEngine(canvas, opt) {
   const rank = sub => { const n = sub.getMesh().name; return n === 'sky' ? 3 : n === 'water' ? 2 : n === 'land' ? 1 : 0; };
   scene.setRenderingOrder(0, (a, b) => rank(a) - rank(b));
 
-  let q = opt, dyn = 1;
+  let q = opt;
   function resize() {
     const dpr = window.devicePixelRatio || 1;
-    const ratio = Math.min(dpr, 2) * q.px * dyn / (dpr > 1.5 ? 1.25 : 1);
+    const ratio = Math.min(dpr, 2) * q.px / (dpr > 1.5 ? 1.25 : 1);
     engine.setHardwareScalingLevel(1 / Math.max(0.2, ratio));
     engine.resize();
   }
   return {
     engine, scene, canvas, backend, fallback,
-    get dyn() { return dyn; },
     setQuality(next) { q = next; resize(); },
-    setScale(k) { k = Math.max(0.3, Math.min(1, k)); if (Math.abs(k - dyn) < 0.002) return; dyn = k; resize(); },
     resize,
     render() { engine.beginFrame(); scene.render(); engine.endFrame(); }
   };

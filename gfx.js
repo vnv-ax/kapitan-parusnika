@@ -32,7 +32,7 @@ export async function createGfx(canvas, opt) {
   const crew = createCrewGfx(scene, ship.root, ship.deckY, () => ship.boom.rotation.y, {
     add: m => { lighting.addCaster(m); sea.reflect(m); },
     remove: m => { lighting.removeCaster(m); sea.unreflect(m); }
-  });
+  }, { px: Q.px });
   const camera = createCameraController(scene, R.canvas, ship, sea);
   R.setQuality(Q);
   addEventListener('resize', R.resize);
@@ -50,8 +50,8 @@ export async function createGfx(canvas, opt) {
     sea.update(snap, camera.camera, dt);
     ship.update(snap, camera.distance ?? 0);
     sails.update(snap, dt, time);
-    crew.update(snap.crew, dt, time);
-    camera.distance = camera.update(snap);
+    camera.distance = camera.update(snap);   // сперва камера (её положение нужно для LOD фигурок)
+    crew.update(snap.crew, dt, time, camera.camera);
     lighting.update(snap, ship.root.position);
     weather.update(snap, camera.camera.position, dt);
     env.update(snap, camera.camera, time);
@@ -64,10 +64,9 @@ export async function createGfx(canvas, opt) {
     ready: ship.ready.then(() => scene.whenReadyAsync()),
     setQuality(q) {
       Q = { ...q };
-      lighting.setQuality(Q); weather.setQuality(Q); sea.setQuality(Q); env.setQuality(Q); ship.setQuality(Q); R.setQuality(Q);
+      lighting.setQuality(Q); weather.setQuality(Q); sea.setQuality(Q); env.setQuality(Q); ship.setQuality(Q); crew.setQuality(Q); R.setQuality(Q);
     },
-    setScale: R.setScale,
-    get fps() { return Q.fps; }, get scale() { return R.dyn; }, get opt() { return Q; },
+    get fps() { return Q.fps; }, get opt() { return Q; },
     get backend() { return R.backend; }, get fallback() { return R.fallback; },
     scene, engine: R.engine, canvas: R.canvas
   };

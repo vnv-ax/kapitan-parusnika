@@ -580,7 +580,7 @@
 | `render/weather.js` | WeatherRenderer: небо, облака, звёзды, дождь |
 | `render/searenderer.js` | SeaRenderer: волны (высоты из `sea.js`), пена, след, брызги, отражение |
 | `render/ship.js`, `render/sails.js` | ShipRenderer и SailRenderer |
-| `sailors.js`, `render/crew-model.js` | CrewRenderer: поведение фигурок и их геометрия |
+| `sailors.js`, `render/crew-model.js`, `render/crew-face.js` | CrewRenderer: поведение фигурок, скелетная геометрия (26 костей, 3 LOD) и атлас лиц (10 выражений, лип-синк) |
 | `render/environment.js` | EnvironmentRenderer: берега, лес, постройки, другие суда |
 | `render/camera.js` | CameraController |
 

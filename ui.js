@@ -7,6 +7,7 @@ import { ROLES, SKILLS, DEEDS, NATION, fullName, postName, makeCrew, CREW_MIN, C
 import { portraitEl, PORTRAIT_PALETTES, drawPortrait } from './portraits.js';
 import { PORTS, SHOALS, CHART, M, P, chartPx } from './world.js';
 import { createGfx, PRESETS } from './gfx.js';
+import { createModelViewer } from './render/viewer.js';
 import { NOTES } from './notes.js';
 
 const $ = id => document.getElementById(id);
@@ -213,10 +214,73 @@ input.addEventListener('keydown', e => {
   else if (e.key === 'Tab' && items.length) { e.preventDefault(); items[sel].run(); }
   else if (e.key === 'Escape') { input.value = ''; input.blur(); sug.hidden = true; }
 });
+// ---------- карманные часы: поверх любого экрана по «Ч» или «X» ----------
+const watchBox = $('watch');
+let watchViewer = null, watchTimer = 0, watchHands = null;
+// стрелки модели: arrow — часовая, arrow2 — минутная, arrow1 — секундная.
+// Числа — центр циферблата и угол стрелки в модели (0° — вверх, отсчёт по часовой).
+const WATCH_DIAL = { x: -0.332, y: -0.189 };
+const WATCH_HANDS = [['arrow', 119.73, 0], ['arrow2', -24.75, 1], ['arrow1', 29.31, 2]];
+function watchHandsInit() {
+  const sc = watchViewer?.scene;
+  if (!sc) return;
+  watchHands = [];
+  for (const [name, a0, kind] of WATCH_HANDS) {
+    const node = sc.getNodeByName(name);
+    if (node) watchHands.push({ node, a0, kind });
+  }
+}
+function watchHandsSync() {
+  if (!watchHands?.length || !S) return;
+  const [hh, mm] = G.timeStr().split(':').map(Number);
+  const ss = ((S.t % 60) + 60) % 60;
+  const ang = [((hh % 12) + mm / 60) * 30, (mm + ss / 60) * 6, ss * 6];
+  const cx = WATCH_DIAL.x, cy = WATCH_DIAL.y;
+  for (const h of watchHands) {
+    // поворот вокруг центра циферблата: сам узел стоит в начале координат модели
+    const phi = -(ang[h.kind] - h.a0) * Math.PI / 180, c = Math.cos(phi), s = Math.sin(phi);
+    h.node.rotation.z = phi;
+    h.node.position.x = cx - (cx * c - cy * s);
+    h.node.position.y = cy - (cx * s + cy * c);
+  }
+}
+function watchTick() {
+  $('watchtime').textContent = G.timeStr();
+  $('watchdate').textContent = G.dateShort();
+  $('watchbells').textContent = G.bells();
+  watchHandsSync();
+}
+function watchShow() {
+  watchBox.hidden = false;
+  watchTick();
+  clearInterval(watchTimer); watchTimer = setInterval(watchTick, 1000);
+  if (!watchViewer && !watchBox.dataset.fail) {
+    try {
+      watchViewer = createModelViewer($('watchview'), './pocket_watch.glb', { baseY: Math.PI, yaw: 0, pitch: 0.08, dist: 2.8, bg: [0.055, 0.075, 0.098, 1] });
+      watchViewer.ready.then(() => { watchHandsInit(); watchHandsSync(); }).catch(() => { watchBox.dataset.fail = 1; $('watchdate').textContent = 'Модель часов не загрузилась'; });
+    } catch { watchBox.dataset.fail = 1; $('watchdate').textContent = 'Модель часов не загрузилась'; }
+  }
+  watchViewer?.start();
+}
+function watchHide() {
+  watchBox.hidden = true;
+  clearInterval(watchTimer);
+  watchViewer?.stop();
+}
+const toggleWatch = () => watchBox.hidden ? watchShow() : watchHide();
+$('watchx').onclick = watchHide;
+watchBox.addEventListener('pointerdown', e => { if (e.target === watchBox) watchHide(); });
+
 addEventListener('keydown', e => {
   if (!running) return;
+  const active = document.activeElement;
+  const typing = active === input || active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA' || active?.isContentEditable;
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyX' || e.key === 'x' || e.key === 'X' || e.key === 'ч' || e.key === 'Ч')) {
+    e.preventDefault(); toggleWatch(); return;
+  }
+  if (!watchBox.hidden) { if (e.key === 'Escape') { e.preventDefault(); watchHide(); } return; }
   if (!$('card').hidden) return;
-  if (document.activeElement === input || document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA') return;
+  if (typing) return;
   if (e.key === '-' || e.key === '_') speedStep(-1);
   else if (e.key === '+' || e.key === '=') speedStep(1);
   else if (e.key === '0') speed(1);
@@ -251,11 +315,18 @@ function open(name) {
 }
 function close() {
   if (wdrag) { wclearOver(); wendGesture(); }
+  dropBarViewer();
   tab = null; wsel = null; wpage = null; wconfirmAuto = false; $('book').hidden = true;
 }
 const when = t => `${G.dateShort(t)} ${G.timeStr(t)}`;
 const leftHM = s => { const m = Math.max(1, Math.round(s / 60)); const h = Math.floor(m / 60); return h ? `${h} ч ${m % 60} м` : `${m} м`; };
+let barViewer = null, barTimer = 0;
+function dropBarViewer() {
+  if (barTimer) { clearInterval(barTimer); barTimer = 0; }
+  if (barViewer) { barViewer.dispose(); barViewer = null; }
+}
 function render() {
+  dropBarViewer();
   const page = $('page'); const top = page.scrollTop; page.textContent = '';
   page.classList.toggle('chartpage', tab === 'chart');
   page.classList.toggle('watchpage', tab === 'watch');
@@ -1083,7 +1154,7 @@ function options(page) {
   page.append(el('h2', '', 'Настройки'));
   const row = (label, opts, cur, set) => {
     const r = el('div', 'row'); r.append(el('span', '', label));
-    opts.forEach(([v, t]) => { const b = el('button', v === cur ? 'act on' : 'act', t); b.onclick = () => { set(v); store(CFG, cfg); resetQuality(); render(); }; r.append(b); });
+    opts.forEach(([v, t]) => { const b = el('button', v === cur ? 'act on' : 'act', t); b.onclick = () => { set(v); store(CFG, cfg); gfx.setQuality(gfxOpt()); render(); }; r.append(b); });
     page.append(r);
   };
   const o = gfxOpt(), custom = (k, v) => cfg.custom = { ...(cfg.custom || {}), [k]: v };
@@ -1093,7 +1164,6 @@ function options(page) {
   row('Кильватерная рябь', [[0, 'Выкл'], [192, 'Вкл'], [384, 'Подробная']], o.ripple, v => custom('ripple', v));
   row('Облака', [[0, 'Выкл'], [1, 'Вкл']], o.clouds, v => custom('clouds', v));
   row('Лес на берегу', [[1500, 'Редкий'], [4500, 'Средний'], [11000, 'Густой']], o.trees, v => custom('trees', v));
-  page.append(el('p', '', qLevel > 0 || qDyn < 0.995 ? `Автоподбор: качество снижено (ступень ${qLevel + 1} из ${qLevels.length}, разрешение ${Math.round(qDyn * 100)}%), чтобы кадры шли ровно.` : 'Автоподбор: если кадры перестанут поспевать, качество и разрешение сами понизятся, а потом осторожно вернутся.'));
   row('Тени на судне', [[0, 'Выкл'], [1024, 'Вкл'], [2048, 'Чёткие']], o.shadow, v => custom('shadow', v));
   row('Отражение в воде', [[0, 'Выкл'], [512, 'Вкл']], o.mirror, v => custom('mirror', v));
   const gpu = el('div', 'row'); gpu.append(el('span', '', 'WebGPU (проба)'));
@@ -1128,11 +1198,37 @@ let sheetDraw = null;
 sheet.onload = () => sheetDraw?.();
 sheet.src = './chart.jpg';
 let view = null; // { x, y — центр в пикселях карты; k — увеличение }
+function barText() {
+  const r = G.barometerReading();
+  const who = r.by ? `${postName(r.by)} ${r.by.last}` : '';
+  const cap = who ? who[0].toUpperCase() + who.slice(1) : 'Смотрит';
+  const lead = r.by?.role === 'navigator' ? `${cap} смотрит` : `${cap} за штурмана смотрит`;
+  return `${lead}: ${r.text} дюйма ртутного столба — ${r.word}.`;
+}
 function chartView(page) {
   const c = el('canvas', 'chart'), note = el('p', 'cnote'), tools = el('div', 'ctools');
   c.setAttribute('aria-label', 'Карта Финского залива');
   note.append(el('span', '', `Круг — место по счислению, ±${(S.err / G.MILE).toFixed(1)} мили. Коснитесь — пометка.`));
-  page.append(c, note, tools);
+  const main = el('div', 'chartmain'); main.append(c, note, tools);
+  // барометр лежит сбоку от карты: его можно приблизить и покрутить
+  const side = el('aside', 'barside');
+  const bcv = el('canvas', 'barview');
+  bcv.setAttribute('aria-label', 'Барометр: тяните, чтобы повернуть, колесо или щипок — приблизить');
+  const bread = el('p', 'barread'), bhint = el('p', 'bhint', 'Показание снимает штурман. Тяните, чтобы повернуть; колесо — приблизить.');
+  side.append(el('h3', '', 'Барометр'), bcv, bread, bhint);
+  const split = el('div', 'chartsplit'); split.append(main, side);
+  page.append(split);
+  const readBar = () => { bread.textContent = barText(); };
+  readBar();
+  barTimer = setInterval(readBar, 1000);
+  requestAnimationFrame(() => {
+    if (!bcv.isConnected) return;
+    try {
+      barViewer = createModelViewer(bcv, './barometer.glb', { baseX: -Math.PI / 2, yaw: 0, pitch: 0.12, dist: 2.3, bg: [0.949, 0.937, 0.91, 1] });
+      barViewer.ready.catch(() => { bhint.textContent = 'Модель барометра не загрузилась.'; });
+      barViewer.start();
+    } catch { bhint.textContent = 'Модель барометра не загрузилась.'; }
+  });
   const q = chartPx(S.pos);
   const g = c.getContext('2d');
   let W = 0, H = 0;
@@ -1199,6 +1295,7 @@ function chartView(page) {
   c.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.0015), ...local(e)); }, { passive: false });
   sheetDraw = draw;
   requestAnimationFrame(draw);
+  requestAnimationFrame(() => barViewer?.resize());
 }
 addEventListener('resize', () => tab === 'chart' && sheetDraw?.());
 
@@ -1215,81 +1312,6 @@ function sound() {
     }
     if (audio) cfg.sound ? audio.ctx.resume() : audio.ctx.suspend();
   } catch {}
-}
-
-// ---------- автоподбор качества графики ----------
-// Если кадры не успевают за экраном, игра сама снижает разрешение, а потом и тяжесть сцены:
-// иначе при 10–15 кадрах в секунду море, паруса и флаги дёргаются рывками.
-const DYN_MIN = 0.62, DYN_STEP = 0.8;
-let qLevels = [], qLevel = 0, qDyn = 1, qWarm = 0, qWin = 0, qSum = 0, qN = 0, qSlow = 0, qStable = 0, qHold = 12, qProbe = null;
-const qRaf = [];
-
-function qualityLadder() {
-  const base = gfxOpt();
-  const cap = s => ({
-    ...base, ...s,
-    sky: base.sky.map((v, i) => Math.min(v, s.sky[i])),
-    water: Math.min(base.water, s.water), trees: Math.min(base.trees, s.trees), shadow: Math.min(base.shadow, s.shadow), mirror: Math.min(base.mirror, s.mirror), spray: Math.min(base.spray, s.spray), traffic: Math.min(base.traffic, s.traffic),
-    ripple: Math.min(base.ripple, s.ripple), clouds: Math.min(base.clouds, s.clouds)
-  });
-  const L = [base,
-    cap({ px: 0.9, sky: [320, 160, 12, 5], water: 140, trees: 4000, shadow: 1024, mirror: 0, spray: 0.5, traffic: 3000, ripple: 0, clouds: 0, aa: false }),
-    cap({ px: 0.78, sky: [256, 128, 10, 4], water: 130, trees: 3000, shadow: 0, mirror: 0, spray: 0, traffic: 2500, ripple: 0, clouds: 0, aa: false }),
-    cap({ px: 0.66, sky: [192, 96, 8, 4], water: 110, trees: 1500, shadow: 0, mirror: 0, spray: 0, traffic: 900, ripple: 0, clouds: 0, aa: false }),
-    cap({ px: 0.5, sky: [160, 80, 6, 3], water: 80, trees: 800, shadow: 0, mirror: 0, spray: 0, traffic: 600, ripple: 0, clouds: 0, aa: false })];
-  return L.filter((o, i) => i === 0 || JSON.stringify(o) !== JSON.stringify(L[i - 1]));
-}
-function qResetWindow(warm) { qWarm = warm; qWin = 0; qSum = 0; qN = 0; qSlow = 0; qRaf.length = 0; }
-function qApply(rebuild, warm = 0.7) {
-  if (rebuild) gfx.setQuality(qLevels[qLevel]);
-  gfx.setScale(qDyn);
-  qResetWindow(warm);
-}
-function resetQuality() {
-  qLevels = qualityLadder(); qLevel = 0; qDyn = 1; qHold = 12; qStable = 0; qProbe = null;
-  qApply(true, 2.5);
-}
-function qDown() {
-  if (qDyn > DYN_MIN + 0.01) { qDyn = Math.max(DYN_MIN, qDyn * DYN_STEP); return false; }
-  if (qLevel < qLevels.length - 1) { qLevel++; qDyn = 1; return true; }
-  return null;
-}
-function qUp() {
-  if (qDyn < 0.995) { qDyn = Math.min(1, qDyn / DYN_STEP); return false; }
-  if (qLevel > 0) { qLevel--; qDyn = DYN_MIN; return true; }
-  return null;
-}
-// real — сколько прошло с прошлого отрисованного кадра, rafDt — шаг requestAnimationFrame
-function qTune(real, rafDt) {
-  if (!qLevels.length) return;
-  if (!(rafDt > 0) || rafDt > 0.45) { qWin = 0; qSum = 0; qN = 0; qRaf.length = 0; return; } // вкладка спала
-  if (qWarm > 0) { qWarm -= real; qWin = 0; qSum = 0; qN = 0; qRaf.length = 0; return; }
-  qSum += real; qN++; qWin += real;
-  if (qWin < 0.55 || qN < 3) return;
-  const avg = qSum / qN, dur = qWin; qSum = 0; qN = 0; qWin = 0;
-  const sorted = qRaf.slice().sort((a, b) => a - b); qRaf.length = 0;
-  // частота экрана: нижняя четверть шагов rAF; с учётом шага кадров считаем, сколько длится «идеальный» кадр
-  const vs = Math.min(0.025, Math.max(0.003, sorted[Math.floor(sorted.length * 0.25)] || 1 / 60));
-  const ideal = Math.ceil((1 / gfx.fps - 0.004) / vs) * vs;
-  const load = avg / ideal;
-  if (load > 1.18) { // кадры не успевают
-    qStable = 0;
-    if (qProbe) { // пробное повышение не прижилось — вернуть как было и подождать дольше
-      const back = qProbe, lv = qLevel; qProbe = null; qLevel = back.level; qDyn = back.dyn;
-      qHold = Math.min(300, qHold * 2); qApply(qLevel !== lv);
-    } else if (++qSlow >= (load > 2 ? 1 : 2)) { // тяжёлый случай — не ждём второго окна
-      qSlow = 0;
-      const lv = qLevel, r = qDown();
-      if (r !== null) qApply(qLevel !== lv, !running ? 1.5 : 0.7); else qResetWindow(0.5);
-    }
-  } else {
-    qSlow = 0; qProbe = null; qStable += dur;
-    if (qStable >= qHold) { // всё ровно — осторожно пробуем вернуть немного качества
-      qStable = 0;
-      const back = { level: qLevel, dyn: qDyn }, lv = qLevel, r = qUp();
-      if (r !== null) { qProbe = back; qApply(qLevel !== lv); }
-    }
-  }
 }
 
 // ---------- начало ----------
@@ -1334,8 +1356,6 @@ async function main() {
   window.__gfx = gfx; window.__G = G; window.__E = E; window.__V = V;
   // дизайн-режим портретов: палитры живые — правьте цвета и зовите redraw()
   window.__portraits = { palettes: PORTRAIT_PALETTES, draw: drawPortrait, redraw: () => { if (tab) render(); } };
-  window.__tune = () => ({ level: qLevel, dyn: qDyn, levels: qLevels.length, fps: gfx.fps, opt: qLevels[qLevel] });
-  resetQuality();
   G.onReport(r => say(r.who, r.text, r.level >= 2 ? 'alarm' : ''));
   gfx.canvas.addEventListener('seatap', () => { input.blur(); sug.hidden = true; });
   $('page').addEventListener('scroll', hideTip, { passive: true });
@@ -1350,7 +1370,6 @@ async function main() {
   const loop = now => {
     requestAnimationFrame(loop);
     const el_ = Math.max(0, (now - last) / 1000); last = now;
-    if (el_ > 0 && el_ < 0.45 && qRaf.length < 400) qRaf.push(el_);
     acc += Math.min(el_, 0.25);
     if (acc < 1 / gfx.fps - 0.004) return;
     const real = acc; acc = 0;
@@ -1372,7 +1391,6 @@ async function main() {
       if (audio && cfg.sound) { audio.gain.gain.value = 0.25 + S.wind.spd * 0.045; audio.f.frequency.value = 200 + S.wind.spd * 45 + Math.abs(s.u) * 40; }
     } else idle.ship.x -= dt * 2;
     gfx.frame(running ? S : idle, dt);
-    qTune(real, el_);
   };
   requestAnimationFrame(loop);
   addEventListener('pagehide', () => running && store(SAVE, S));

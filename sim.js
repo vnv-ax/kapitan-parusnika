@@ -408,6 +408,24 @@ export function windReport() {
   const g = Math.abs(rel) < 45 ? 'прямо в лоб' : Math.abs(rel) < 80 ? 'бейдевинд' : Math.abs(rel) < 105 ? 'галфвинд' : Math.abs(rel) < 160 ? 'бакштаг' : 'фордевинд';
   report(by('michman'), `Ветер ${windText()}, около ${Math.round(S.wind.spd / 0.3048)} футов в секунду. Курс ${rumb(s.hdg)}, ${g}, ${rel >= 0 ? 'правый' : 'левый'} галс.`);
 }
+// Барометр: по должности показание снимает штурман — за ним погода и наблюдения.
+// Коли штурман негоден, за него читает шхипер, и грубее: неискусный глаз ошибается сильнее.
+export function barometerReading(t = S.t) {
+  const p = by('navigator');
+  const owner = S.crew.some(q => q.role === 'navigator' && C.fit(q));
+  const skill = p ? p.sk.nav : 10;
+  const slot = Math.floor(t / 1800); // показание обновляют раз в полчаса
+  const wob = Math.sin(slot * 12.9898 + 4.1414) * 0.5 + 0.5;
+  const trueMm = 761 - S.overcast * 8.5 - Math.max(0, S.wind.spd - 4) * 1.15 - S.rain * 2; // давление по погоде, мм рт. ст.
+  const mm = trueMm + (100 - skill) * 0.045 * (wob * 2 - 1);
+  const inches = mm / 25.4;
+  return {
+    by: p, owner, skill,
+    inches,
+    text: inches.toFixed(2).replace('.', ','),
+    word: inches < 29.3 ? 'к буре и сильному ветру' : inches < 29.55 ? 'к дождю и ветру' : inches < 29.8 ? 'к перемене' : 'к ясной погоде'
+  };
+}
 export function lookout() {
   const s = S.ship, items = [], w = byRole('cadet')[0] || by('sailor'), vis = visibility() * (0.6 + w.sk.lead / 150 + w.eye / 300);
   for (const t of S.traffic || []) { const d = dist(s, t); if (d < vis) items.push(`${t.name} на ${rumb(bearing(s, t))}`); }

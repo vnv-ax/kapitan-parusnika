@@ -1,9 +1,11 @@
 // Фигурки экипажа на палубе: процедурные, по описи одежды моряков 1765 года.
 // Каждая фигура привязана к конкретному человеку (p): стоит на посту, ходит по палубе,
 // спит наяву (притомился), лезет по вантам и работает с парусами на реях.
-import { TransformNode } from './vendor/babylon.js';
+import { TransformNode, Vector3, Matrix } from './vendor/babylon.js';
 import { onDeck, watchNow, watchStations } from './crew.js';
 import { createSailorFactory } from './render/crew-model.js';
+import { createFaceAtlas, EXPR } from './render/crew-face.js';
+import { hashStr } from './looks.js';
 
 // Палитры живут в looks.js — их же читает portraits.js, поэтому цвет кожи, волос и шапки
 // на фигурке и на портрете один и тот же. Отсюда re-export для прежних имён.
@@ -24,7 +26,9 @@ export const POSES = {
   orderly: { armLx: 0.02, armRx: 0.02, armLz: -0.08, armRz: 0.08, elL: -0.12, elR: -0.12, legLx: 0, legRx: 0, kneeL: 0, kneeR: 0, lean: 0, sit: 0 },
   sit:     { armLx: -0.45, armRx: -0.45, armLz: -0.12, armRz: 0.12, elL: -0.55, elR: -0.55, legLx: -1.45, legRx: -1.45, kneeL: 1.45, kneeR: 1.45, lean: 0.12, sit: 1 },
 };
-const ANG = ['armLx', 'armRx', 'armLz', 'armRz', 'elL', 'elR', 'legLx', 'legRx', 'kneeL', 'kneeR', 'lean', 'sit', 'sway', 'headY', 'hipX'];
+const ANG = ['armLx', 'armRx', 'armLz', 'armRz', 'elL', 'elR', 'legLx', 'legRx', 'kneeL', 'kneeR', 'lean', 'sit', 'sway', 'headY', 'hipX',
+  'rootPitch', 'rootY', 'headX', 'chestY', 'wristL', 'wristR', 'footL', 'footR', 'skirtX'];
+const EXTRA = { sway: 0, headY: 0, hipX: 0, rootPitch: 0, rootY: 0, headX: 0, chestY: 0, wristL: 0, wristR: 0, footL: 0, footR: 0, skirtX: 0 };
 
 // заминки на вахте: смена позы раз в ~6 секунд, детерминированно по времени
 function seeded(n) { let a = n || 1; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -160,31 +164,145 @@ function poseTgt(f, mode, time) {
   return tgt;
 }
 
+// ---------- применение позы к костям скелета ----------
+// Каналы прежние (armLx, elL, legLx, kneeL, lean, sit, sway, headY, hipX) + новые
+// (rootPitch/rootY — лежание, headX — кивок, footL/R — стопа, wristL/R, skirtX).
+function applyPose(f, a, time) {
+  const b = f.bones, v = f._v;
+  const sit = a.sit || 0, lean = a.lean || 0, sway = a.sway || 0;
+  const breath = Math.sin(time * 1.3 + f.phase) * 0.008 * (1 - Math.min(1, Math.abs(sit)));
+  b.root.setPosition(v.set(0, -0.42 * sit + breath + (a.rootY || 0), 0));
+  b.root.setYawPitchRoll(0, a.rootPitch || 0, sway);
+  b.hips.setPosition(v.set(a.hipX || 0, 0.92, 0));
+  b.spine.setYawPitchRoll(0, lean * 0.5, 0);
+  b.chest.setYawPitchRoll(a.chestY || 0, lean * 0.5, 0);
+  const headX = a.headX || 0, headY = a.headY || 0;
+  b.neck.setYawPitchRoll(headY * 0.35, headX * 0.4, 0);
+  b.head.setYawPitchRoll(headY * 0.65, headX * 0.6, 0);
+  b.upperArmL.setYawPitchRoll(0, a.armLx || 0, a.armLz || 0);
+  b.upperArmR.setYawPitchRoll(0, a.armRx || 0, a.armRz || 0);
+  b.forearmL.setYawPitchRoll(0, a.elL || 0, 0);
+  b.forearmR.setYawPitchRoll(0, a.elR || 0, 0);
+  b.handL.setYawPitchRoll(0, a.wristL || 0, 0);
+  b.handR.setYawPitchRoll(0, a.wristR || 0, 0);
+  b.thighL.setYawPitchRoll(0, a.legLx || 0, 0);
+  b.thighR.setYawPitchRoll(0, a.legRx || 0, 0);
+  b.shinL.setYawPitchRoll(0, a.kneeL || 0, 0);
+  b.shinR.setYawPitchRoll(0, a.kneeR || 0, 0);
+  // стопа держится плоско: компенсируем наклон бедра и колена, пока фигурка не сидит
+  const flat = 0.9 * (1 - Math.min(1, Math.abs(sit) * 0.6));
+  b.footL.setYawPitchRoll(0, -((a.legLx || 0) + (a.kneeL || 0)) * flat + (a.footL || 0), 0);
+  b.footR.setYawPitchRoll(0, -((a.legRx || 0) + (a.kneeR || 0)) * flat + (a.footR || 0), 0);
+  // полы кафтана, платок и коса — вторичная динамика
+  const fwdLeg = Math.min(a.legLx || 0, a.legRx || 0, 0), backLeg = Math.max(a.legLx || 0, a.legRx || 0, 0);
+  b.skirtF.setYawPitchRoll(0, fwdLeg * 0.22 + (a.skirtX || 0), 0);
+  b.skirtB.setYawPitchRoll(0, (-fwdLeg - backLeg * 0.5) * 0.2 - (a.skirtX || 0), 0);
+  b.skirtL.setYawPitchRoll(0, 0, -(a.legLx || 0) * 0.1 + sway * 0.8);
+  b.skirtR.setYawPitchRoll(0, 0, -(a.legRx || 0) * 0.1 + sway * 0.8);
+  b.kerchief.setYawPitchRoll(0, -Math.max(0, lean) * 0.4 + Math.sin(time * 1.8 + f.phase) * 0.05, sway * 0.3);
+  b.braid.setYawPitchRoll(0, -Math.max(0, lean) * 0.5 + Math.sin(time * 1.5 + f.phase) * 0.06, sway * 0.6);
+}
+
+// ---------- мимика, моргание, лип-синк ----------
+function baseExpr(p, f, mode) {
+  if (p.hp <= 0) return EXPR.SLEEP;
+  if (p.sick) return p.sick.sev >= 2 ? EXPR.SLEEP : EXPR.PAIN;
+  if ((p.hmel || 0) > 0.25) return EXPR.SMILE;
+  if ((p.mood ?? 60) < 38 || (p.grudge || 0) > 15) return EXPR.FROWN;
+  if ((p.mood ?? 60) > 80) return EXPR.SMILE;
+  if (mode === 'idle' && f.poseName === 'sit' && (p.vig ?? 80) < 45 && f.idleT > 9) return EXPR.SLEEP;
+  return EXPR.NEUTRAL;
+}
+
+function updateFace(f, mode, time, facesOn) {
+  if (!facesOn || f.lod >= 2 || !f.p) { f.setFace(EXPR.NEUTRAL); return; }
+  const base = baseExpr(f.p, f, mode);
+  let col = base;
+  if (base === EXPR.NEUTRAL || base === EXPR.SMILE || base === EXPR.FROWN) {
+    if (time >= f.talkStart && time < f.talkUntil) {
+      // слоги 6–7 в секунду: кадры A / M / O
+      const sy = Math.floor((time - f.talkStart) * 6.4 + f.phase * 0.5);
+      const h = hashStr(f.id + ':lip:' + sy);
+      col = [EXPR.TALK_A, EXPR.TALK_M, EXPR.TALK_O, EXPR.TALK_A, EXPR.TALK_M, EXPR.TALK_O, EXPR.TALK_M][h % 7];
+    } else if (base === EXPR.NEUTRAL) {
+      const ph = ((time + f.blinkOff) % f.blinkPer + f.blinkPer) % f.blinkPer;
+      if (ph < 0.13) col = EXPR.BLINK;
+    }
+  }
+  f.setFace(col);
+}
+
+// изредка перекидываются словами: детерминированно по id и «ковшу» времени 11 с.
+// Позже это место займёт режиссёр разговоров; пока — чтобы лип-синк был виден уже сейчас.
+function scheduleTalk(f, mode, time) {
+  if (mode !== 'idle' || time < f.talkUntil) return;
+  if (f.poseName !== 'stand' && f.poseName !== 'orderly' && f.poseName !== 'sit' && f.poseName !== 'chief') return;
+  const block = Math.floor((time + f.talkOff) / 11);
+  if (block === f.talkBlock) return;
+  f.talkBlock = block;
+  const h = hashStr(f.id + ':talk:' + block), hh = hashStr(f.id + ':talkn:' + block);
+  if (hh % 100 < 42) {
+    f.talkStart = time + ((h >>> 12) % 100) / 100 * 4.5;
+    f.talkUntil = f.talkStart + 1.3 + ((h >>> 4) % 100) / 100 * 2.4;
+  }
+}
+
 // ---------- график экипажа ----------
-export function createCrewGfx(scene, ship, getDeckY, getBoomY = () => 0, hooks = {}) {
+// opt.px — разрешение кадра: от него зависит размер ячейки атласа лиц и выбор LOD.
+export function createCrewGfx(scene, ship, getDeckY, getBoomY = () => 0, hooks = {}, opt = {}) {
   const group = new TransformNode('crew', scene); group.parent = ship;
-  const buildSailor = createSailorFactory(scene);
+  const atlas = createFaceAtlas(scene, opt);
+  const buildSailor = createSailorFactory(scene, atlas, atlas.layout);
   const figs = new Map(); // id -> фигура
   let lastKey = '';
+  const invM = new Matrix(), camLocal = new Vector3();
+  let lodBias = 1, lod0 = 11, lod1 = 26;
+  function setQuality(q = {}) {
+    const px = q.px ?? 1;
+    lodBias = px <= 0.8 ? 0.55 : px < 1.2 ? 0.85 : 1; // на низком качестве упрощаем фигурки раньше
+    lod0 = 11 * lodBias; lod1 = 26 * lodBias;
+  }
+  setQuality(opt);
 
   function remove(id) {
     const f = figs.get(id); if (!f) return;
-    f.meshes.forEach(m => hooks.remove?.(m)); f.root.dispose(); figs.delete(id);
+    f.meshes.forEach(m => hooks.remove?.(m)); f.dispose(); atlas.release(id); figs.delete(id);
+  }
+  // активный LOD — единственное, что видят тени, зеркало воды и список мешей фигурки
+  function showLod(f, want) {
+    if (want === f.lod) return;
+    const old = f.lods[f.lod];
+    f.setLod(want);
+    if (f.hooked === old) {
+      hooks.remove?.(old.body); hooks.remove?.(old.head);
+      const nw = f.lods[want];
+      hooks.add?.(nw.body); hooks.add?.(nw.head);
+      f.hooked = nw;
+    }
   }
 
   function newFig(p) {
     const f = buildSailor(p);
-    f.id = p.id;
+    f.id = p.id; f.p = p;
     f.x = HATCH.x + (Math.random() - 0.5) * 0.7; f.z = HATCH.z + (Math.random() - 0.5) * 0.5;
     f.y = getDeckY(f.x, f.z);
     f.yaw = 0; f.yawTarget = 0; f.walkPhase = 0;
     f.goal = null; f.poseName = 'stand';
     f.workDef = null; f.workKey = ''; f.workSlot = 0; f.workPhase = 0; f.workT = 0; f.y0 = 0;
     f.leaving = false;
-    f.ang = { ...POSES.stand, sway: 0, headY: 0, hipX: 0 };
+    f.ang = { ...POSES.stand, ...EXTRA };
+    f._v = new Vector3();
+    f.idleT = 0;
+    // моргание и «разговор» — детерминированно по человеку, чтобы не мигали в такт
+    const hb = hashStr(f.id + ':blink'), hb0 = hashStr(f.id + ':blink0'), ht = hashStr(f.id + ':poff');
+    f.blinkPer = 2.4 + (hb % 1000) / 1000 * 3.6;
+    f.blinkOff = (hb0 % 1000) / 1000 * f.blinkPer;
+    f.talkOff = (ht % 1000) / 1000 * 11;
+    f.talkStart = -1; f.talkUntil = -1; f.talkBlock = -1;
     f.root.position.set(f.x, f.y, f.z);
     figs.set(p.id, f); f.root.parent = group;
-    f.meshes.forEach(m => hooks.add?.(m));
+    const L0 = f.lods[f.lod];
+    hooks.add?.(L0.body); hooks.add?.(L0.head); f.hooked = L0;
     return f;
   }
 
@@ -366,13 +484,23 @@ export function createCrewGfx(scene, ship, getDeckY, getBoomY = () => 0, hooks =
     return 'yard';
   }
 
-  function update(S, dt, time) {
+  // camera — камера сцены (необязательна): по расстоянию до неё выбирается LOD фигурки
+  function update(S, dt, time, camera) {
     if (!S || !S.crew) return;
     const key = keyOf(S);
     if (key !== lastKey) { lastKey = key; assign(S); }
     const vis = !!(S.ship && S.ship.x !== undefined);
     group.setEnabled(vis);
     if (!vis) return;
+
+    // камера в системе судна: фигурки живут в локальных координатах группы
+    let hasCam = false;
+    if (camera && camera.position) {
+      group.computeWorldMatrix(true);
+      invM.copyFrom(group.getWorldMatrix()); invM.invert();
+      Vector3.TransformCoordinatesToRef(camera.position, invM, camLocal);
+      hasCam = true;
+    }
 
     for (const [id, f] of [...figs]) {
       let mode = 'idle';
@@ -394,24 +522,29 @@ export function createCrewGfx(scene, ship, getDeckY, getBoomY = () => 0, hooks =
       f.yaw += wrapA(f.yawTarget - f.yaw) * Math.min(1, dt * 6);
       f.root.rotation.y = f.yaw;
 
+      // детализация: вблизи — полная, вдали — облегчённая (все LOD делят один скелет и атлас)
+      let dist = 0;
+      if (hasCam) {
+        const dx = f.x - camLocal.x, dy = f.y + 1.05 - camLocal.y, dz = f.z - camLocal.z;
+        dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      }
+      showLod(f, dist <= lod0 ? 0 : dist <= lod1 ? 1 : 2);
+
       // целевые углы и сглаживание
+      if (mode === 'idle') f.idleT += dt; else f.idleT = 0;
       const tgt = poseTgt(f, mode, time);
       const k = Math.min(1, dt * 10);
       for (const key2 of ANG) f.ang[key2] += ((tgt[key2] ?? 0) - (f.ang[key2] ?? 0)) * k;
-      const a = f.ang;
-      f.arms[0].g.rotation.x = a.armLx; f.arms[0].g.rotation.z = a.armLz;
-      f.arms[1].g.rotation.x = a.armRx; f.arms[1].g.rotation.z = a.armRz;
-      f.arms[0].elbow.rotation.x = a.elL; f.arms[1].elbow.rotation.x = a.elR;
-      f.legs[0].g.rotation.x = a.legLx; f.legs[1].g.rotation.x = a.legRx;
-      f.legs[0].knee.rotation.x = a.kneeL; f.legs[1].knee.rotation.x = a.kneeR;
-      f.torso.rotation.x = a.lean;
-      f.body.rotation.z = a.sway;
-      f.hips.position.x = a.hipX;
-      f.headG.rotation.y = a.headY;
-      f.body.position.y = -0.42 * a.sit;
-      f.hips.position.y = 0.92 + Math.sin(time * 1.3 + f.phase) * 0.008 * (1 - a.sit);
+      applyPose(f, f.ang, time);
+
+      // лицо: мимика по состоянию, моргание, лип-синк
+      scheduleTalk(f, mode, time);
+      updateFace(f, mode, time, true);
     }
   }
 
-  return { update, group, clear: () => { for (const id of [...figs.keys()]) remove(id); } };
+  return {
+    update, group, setQuality,
+    clear: () => { for (const id of [...figs.keys()]) remove(id); }
+  };
 }
